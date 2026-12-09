@@ -1,0 +1,49 @@
+## Interface: 16001
+## Title: Deffar Craftsman's Writ
+## Notes: Finds the cheapest reputation from Craftsman's Writs: what each writ and its goods cost at the auction house, the reputation it gives, the cost of one point and where to hand it in (/dcw).
+## Author: Deffar
+## Category: Professions
+## Version: 0.1.0
+## OptionalDeps: Auctionator, TradeSkillMaster
+## IconTexture: Interface\AddOns\DeffarCraftsmansWrit\icon.tga
+## SavedVariables: DeffarCraftsmansWritDB
+
+Core\Base.lua
+Core\Style.lua
+Core\Prices.lua
+Data\Writs.lua
+Data\Crates.lua
+Core\Calc.lua
+Core\Reputation.lua
+Core\Bought.lua
+Core\Luck.lua
+Core\Mail.lua
+Core\MailPlan.lua
+Core\CrateLuck.lua
+Core\Depth.lua
+Core\Crates.lua
+Core\Shopping.lua
+Core\Waypoint.lua
+Core\Route.lua
+Data\Taxi.lua
+Data\Zones.lua
+Data\Passes.lua
+Data\Mailboxes.lua
+Data\FlightTimes.lua
+Data\Inns.lua
+Core\Taxi.lua
+Core\Hearth.lua
+Core\Zones.lua
+UI.lua
+LuckUI.lua
+CratesUI.lua
+CrateLuckUI.lua
+Core\Pointer.lua
+RouteUI.lua
+MissingUI.lua
+TotalsUI.lua
+MailUI.lua
+Core\Minimap.lua
+Settings.lua
+Guide.lua
+Core\Core.lua
