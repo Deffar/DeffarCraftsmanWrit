@@ -78,8 +78,8 @@ function C.Held(price, owned, bags)
             if row.best then
                 local need = row.best.qty * count
                 local have = owned and owned(row.best.id) or 0
-                if need - have > 0 then need = need - have end
-                row.search.terms = { { id = row.best.id, name = F.ItemName(row.best.id, row.best.name), need = need } }
+                need = math.max(0, need - have)
+                row.search.terms = need > 0 and { { id = row.best.id, name = F.ItemName(row.best.id, row.best.name), need = need } } or {}
             else
                 row.search.terms[1].need = count
             end

@@ -33,6 +33,13 @@ local function Now()
     return type(time) == "function" and time() or 0
 end
 
+local function ClaimDrop(claim, drop)
+    if drop.used or math.abs(drop.time - claim.time) > LOOKBACK + 3 then return end
+    local paid = math.min(claim.amount, drop.amount)
+    claim.amount, drop.amount = claim.amount - paid, drop.amount - paid
+    if drop.amount == 0 then drop.used = true end
+end
+
 ---------------------------------------------------------------------------
 -- The purse
 ---------------------------------------------------------------------------
@@ -63,10 +70,9 @@ function B.OnMoney()
             local claim = B.claims[index]
             if at - claim.time > LOOKBACK + 3 then
                 table.remove(B.claims, index)
-            elseif claim.amount == drop.amount then
-                drop.used = true
-                table.remove(B.claims, index)
-                break
+            else
+                ClaimDrop(claim, drop)
+                if claim.amount == 0 then table.remove(B.claims, index) end
             end
         end
         while #B.drops > 0 and at - B.drops[1].time > 30 do table.remove(B.drops, 1) end
@@ -226,15 +232,39 @@ function B.Claim(amount)
     for index = #B.claims, 1, -1 do
         if now - B.claims[index].time > LOOKBACK + 3 then table.remove(B.claims, index) end   -- (a claim nothing matched expires)
     end
+    local claim = { amount = amount, time = now }
     for _, drop in ipairs(B.drops) do
-        if not drop.used and drop.amount == amount and now - drop.time <= LOOKBACK + 3 then drop.used = true; return end
+        ClaimDrop(claim, drop)
+        if claim.amount == 0 then return end
     end
-    B.claims[#B.claims + 1] = { amount = amount, time = now }
+    B.claims[#B.claims + 1] = claim
+    if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
+        C_Timer.After(LOOKBACK + 3, function()
+            if GetTime() - claim.time < LOOKBACK + 3 then return end
+            for index, pending in ipairs(B.claims) do
+                if pending == claim then table.remove(B.claims, index); return end
+            end
+        end)
+    end
 end
 
 -- Charges the pending purchases with the unused gold drops from just before the first of them.
 function B.Flush()
     if #B.pending == 0 then return end
+    -- A known bid can complete after the purse event. Do not assign its spend to commodities while that outcome is unresolved.
+    local waiting = false
+    for id, bid in pairs(B.bids or {}) do
+        if GetTime() - bid.time <= LOOKBACK + 3 then waiting = true
+        else B.bids[id], B.uncertain = nil, true end
+    end
+    if waiting then Schedule(FLUSH_DELAY); return end
+    if B.uncertain then
+        B.uncertain = nil
+        for _, drop in ipairs(B.drops) do drop.used = true end
+        B.pending = {}
+        F.Print("purchase cost unclear after an unconfirmed bid: no commodity price saved.")
+        return
+    end
     local from = B.pending[1].time - LOOKBACK
     local spend, used = 0, {}
     for _, drop in ipairs(B.drops) do

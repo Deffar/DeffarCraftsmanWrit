@@ -303,16 +303,23 @@ local function PickedSlots(mail)
     return list
 end
 
--- Takes the next queued attachment, if the slot still holds the item the plan counted on (the mail moved: the queue is dropped).
+function U.Cancel(reason)
+    state.queue, state.request, state.pending, state.settling, state.coolUntil = nil, nil, 0, false, nil
+    state.stamp = (state.stamp or 0) + 1
+    if reason then F.Print("mail take stopped: " .. reason) end
+    U.UpdateButton()
+end
+
+-- Takes one attachment; the next waits for a complete inbox read proving that this item's quantity decreased.
 function U.Pump()
     local queue = state.queue
-    if not queue then return end
+    if not queue or state.request then return end
+    if not F.Mail.open or not F.Mail.Scan("before take") then U.Cancel("mailbox contents unavailable"); return end
     local entry = table.remove(queue.slots, 1)
-    if #queue.slots == 0 then state.queue = nil end
-    if not entry or type(TakeInboxItem) ~= "function" or type(GetInboxItem) ~= "function" then state.queue = nil; return end
+    if not entry or type(TakeInboxItem) ~= "function" or type(GetInboxItem) ~= "function" then U.Cancel("attachment unavailable"); return end
     local slot = entry.slot
     local ok, _, id = pcall(GetInboxItem, queue.mail, slot)
-    if not (ok and id == entry.id) then
+    if not (ok and F.Integer(id, 1, 2147483647) and id == entry.id) then
         -- the plan's slot no longer holds it (the list moved): the same item in another slot of this mail, not one a queued take is for
         slot = nil
         local last = F.Integer(_G.ATTACHMENTS_MAX_RECEIVE, 1, 32) and _G.ATTACHMENTS_MAX_RECEIVE or 16
@@ -320,25 +327,27 @@ function U.Pump()
             local claimed = false
             for _, queued in ipairs(queue.slots) do if queued.slot == other then claimed = true end end
             local read, _, otherId = pcall(GetInboxItem, queue.mail, other)
-            if not claimed and read and otherId == entry.id then slot = other; break end
+            if not claimed and read and F.Integer(otherId, 1, 2147483647) and otherId == entry.id then slot = other; break end
         end
-        if not slot then state.queue = nil; return end
+        if not slot then U.Cancel("the attachment moved"); return end
     end
-    local read, _, _, _, count = pcall(GetInboxItem, queue.mail, slot)
-    pcall(TakeInboxItem, queue.mail, slot)
-    if read and F.Integer(count, 1, 1000) then
-        state.arriving = state.arriving or {}
-        local before = state.arriving[entry.id]
-        state.arriving[entry.id] = { expect = math.max(F.Owned(entry.id), before and before.expect or 0) + count, time = type(_G.GetTime) == "function" and _G.GetTime() or 0 }
+    local count
+    for _, item in ipairs(F.Mail.items) do
+        if item.mail == queue.mail and item.slot == slot and item.id == entry.id then count = item.count; break end
     end
+    local bags = F.OwnedKnown(entry.id)
+    if not count or bags == nil then U.Cancel("attachment or bag count unavailable"); return end
+    local request = { id = entry.id, count = count, total = F.Mail.Count(entry.id), bags = bags, mail = queue.mail, slot = slot }
+    state.request, state.pending, state.settling = request, 1, true
+    local taken, result = pcall(TakeInboxItem, queue.mail, slot)
+    if not taken or result == false then U.Cancel(taken and "the game refused the item" or tostring(result)); return end
     if type(_G.GetTime) == "function" then state.coolUntil = _G.GetTime() + COOLDOWN end
-    -- the game answers a take with MAIL_INBOX_UPDATE and the list is right one frame after it: until then the button waits
-    state.pending = (state.pending or 0) + 1
-    state.settling = true
-    state.stamp = (state.stamp or 0) + 1
-    local stamp = state.stamp
     if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
-        C_Timer.After(1.5, function() if state.stamp == stamp and U.Busy() then state.pending = 0; U.Settle() end end)
+        C_Timer.After(10, function()
+            if state.request ~= request then return end
+            if F.Mail.open and F.Mail.Scan("take timeout") then U.OnInboxUpdate() end
+            if state.request == request then U.Cancel("item not confirmed; press Take to retry") end
+        end)
     end
 end
 
@@ -362,10 +371,23 @@ function U.Waiting()
     return nil
 end
 
--- MAIL_INBOX_UPDATE (a take went through): the next one of the queue.
+-- An unrelated inbox event is not confirmation: only a complete read with the requested quantity removed advances the queue.
 function U.OnInboxUpdate()
-    if (state.pending or 0) > 0 then state.pending = state.pending - 1 end
-    if state.queue then U.Pump() end
+    local request = state.request
+    if not request or not F.Mail.open or not F.Mail.complete then return end
+    if F.Mail.Count(request.id) > request.total - request.count then return end
+    local read, _, id, _, count = pcall(GetInboxItem, request.mail, request.slot)
+    if not read or not F.Readable(id) or not F.Readable(count) then return end
+    if id == request.id and F.Integer(count, 1, 2147483647) and count >= request.count then
+        local bags = F.OwnedKnown(request.id)
+        if bags == nil or bags < request.bags + request.count then return end
+    end
+    state.arriving = state.arriving or {}
+    local before = state.arriving[request.id]
+    state.arriving[request.id] = { expect = math.max(request.bags, before and before.expect or 0) + request.count,
+        time = type(_G.GetTime) == "function" and _G.GetTime() or 0 }
+    state.request, state.pending = nil, 0
+    if state.queue and #state.queue.slots > 0 then U.Pump() else state.queue = nil; U.Settle() end
 end
 
 -- After each read of the mailbox: a plan made again (at once when a take is settling, else soon).
@@ -609,6 +631,7 @@ function U.OnEvent(event)
         U.Place()
         frame:Show()
     elseif event == "MAIL_CLOSED" then
+        U.Cancel()
         if frame then frame:Hide() end
         if F.RouteUI and F.RouteUI.OnMailClosed then F.RouteUI.OnMailClosed() end   -- (a started route is planned again for what the mailbox changed)
     end

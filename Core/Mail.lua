@@ -34,29 +34,50 @@ end
 -- Reads the inbox into the saved counts. An empty inbox read while the mailbox is not known to be open is not believed (it would wipe what the
 -- last visit saw). Returns true when it was saved.
 function M.Scan(event)
-    if M.trace then print("  mail trace: read (" .. tostring(event) .. "), mailbox " .. (M.open and "open" or "not open") .. ", listed " .. tostring(type(GetInboxNumItems) == "function" and (GetInboxNumItems()) or "no call")) end
-    if type(GetInboxNumItems) ~= "function" or type(GetInboxItem) ~= "function" then return false end
-    local ok, shown = pcall(GetInboxNumItems)
-    if not ok or not F.Readable(shown) or not F.Integer(shown, 0, 1000) then return false end
+    local function Incomplete(reason)
+        M.complete, M.problem = false, reason
+        if M.open and not M.warnedIncomplete then
+            M.warnedIncomplete = true
+            F.Print("mail read incomplete: keeping the last complete contents (" .. reason .. ").")
+        end
+        return false
+    end
+    if M.trace then print("  mail trace: read (" .. tostring(event) .. "), mailbox " .. (M.open and "open" or "not open")) end
+    if type(GetInboxNumItems) ~= "function" or type(GetInboxItem) ~= "function" or type(GetInboxHeaderInfo) ~= "function" then return Incomplete("missing call") end
+    local ok, shown, total = pcall(GetInboxNumItems)
+    if not ok or not F.Integer(shown, 0, 1000) or not F.Integer(total, 0, 1000) or shown ~= total then return Incomplete("partial inbox") end
     local limit = F.Integer(_G.ATTACHMENTS_MAX_RECEIVE, 1, 32) and _G.ATTACHMENTS_MAX_RECEIVE or 16
     local counts, seen, flat = {}, {}, {}
     for mail = 1, shown do
-        local items = {}
+        -- The header and attachment counts must agree, including a header claiming no items (FOR-0242).
+        local header = { pcall(GetInboxHeaderInfo, mail) }
+        local charge, days, expected = header[7], header[8], header[9]
+        if not header[1] or not F.Number(charge) or not F.Number(days) or not F.Readable(expected)
+            or (expected ~= nil and not F.Integer(expected, 0, limit)) then return Incomplete("unreadable header") end
+        local items, found = {}, 0
         for slot = 1, limit do
             local read, name, id, _, count = pcall(GetInboxItem, mail, slot)
-            if read and F.Readable(id) and F.Readable(count) and F.Integer(id, 1, MAX) and F.Integer(count, 1, MAX) then
-                counts[id] = (counts[id] or 0) + count
-                items[#items + 1] = { slot = slot, id = id, count = count, name = F.String(name) and name or "?" }
-                flat[#flat + 1] = { mail = mail, slot = slot, id = id, count = count }
+            if not read or not F.Readable(id) or not F.Readable(count) then return Incomplete("unreadable attachment") end
+            if id ~= nil then
+                if not F.Integer(id, 1, MAX) or not F.Integer(count, 1, MAX) then return Incomplete("attachment loading") end
+                found = found + 1
+                if charge == 0 then
+                    counts[id] = (counts[id] or 0) + count
+                    items[#items + 1] = { slot = slot, id = id, count = count, name = F.String(name) and name or "?" }
+                    flat[#flat + 1] = { mail = mail, slot = slot, id = id, count = count }
+                end
+            elseif count ~= nil or (F.String(name) and name ~= "") then
+                return Incomplete("attachment loading")
             end
         end
+        if found ~= (expected or 0) then return Incomplete("attachment count differs") end
         seen[#seen + 1] = items
     end
     M.last = { event = event or "scan", listed = shown, open = M.open, mails = seen }
-    if shown == 0 and not M.open then return false end
-    M.items = flat
+    if shown == 0 and not M.open then return Incomplete("closed mailbox") end
     local char = Char()
-    if not char then return false end
+    if not char then return Incomplete("unknown character") end
+    M.items, M.complete, M.problem, M.warnedIncomplete = flat, true, nil, nil
     local before = char.mail
     char.mail = counts
     local changed = type(before) ~= "table"
@@ -86,8 +107,8 @@ function M.OnLogin() Ask("login", { 3 }) end
 -- UPDATE_PENDING_MAIL (the game's new mail notice) asks for the inbox.
 function M.OnEvent(event)
     if M.trace then print("  mail trace: " .. event) end
+    if event == "MAIL_SHOW" then M.open = true elseif event == "MAIL_CLOSED" then M.open = false end
     if F.MailUI and (event == "MAIL_SHOW" or event == "MAIL_CLOSED") then F.MailUI.OnEvent(event) end
-    if event == "MAIL_INBOX_UPDATE" and F.MailUI then F.MailUI.OnInboxUpdate() end
     if event == "UPDATE_PENDING_MAIL" then
         Ask(event, { 1, 3 })
     elseif event == "MAIL_SHOW" then
@@ -97,9 +118,11 @@ function M.OnEvent(event)
             C_Timer.After(2.5, function() M.Scan("after open") end)
         end
     elseif event == "MAIL_INBOX_UPDATE" then
-        M.Scan(event)
+        if M.Scan(event) and F.MailUI then F.MailUI.OnInboxUpdate() end
         -- the list is complete one frame after the event (as Syndicator reads it): once more then
-        if type(C_Timer) == "table" and type(C_Timer.After) == "function" then C_Timer.After(0, function() M.Scan("next frame") end) end
+        if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
+            C_Timer.After(0, function() if M.Scan("next frame") and F.MailUI then F.MailUI.OnInboxUpdate() end end)
+        end
     elseif event == "MAIL_CLOSED" then
         M.open = false
     end

@@ -60,8 +60,10 @@ end
 -- The seconds left of a cooldown given the client's start and duration (0 when it is not running).
 local function Left(start, duration)
     if not (F.Number(start) and F.Number(duration)) then return nil end
-    if start <= 0 or duration <= 0 then return 0 end
-    local now = type(_G.GetTime) == "function" and _G.GetTime() or 0
+    if start < 0 or duration < 0 then return nil end
+    if start == 0 or duration == 0 then return 0 end
+    local now = type(_G.GetTime) == "function" and _G.GetTime() or nil
+    if not F.Number(now) then return nil end
     return math.max(0, start + duration - now)
 end
 
@@ -94,11 +96,11 @@ end
 local function SpellKnown()
     if type(_G.IsPlayerSpell) == "function" then
         local ok, known = pcall(_G.IsPlayerSpell, H.SPELL)
-        if ok then return known == true end
+        if ok and F.Readable(known) then return known == true end
     end
     if type(_G.IsSpellKnown) == "function" then
         local ok, known = pcall(_G.IsSpellKnown, H.SPELL)
-        if ok then return known == true end
+        if ok and F.Readable(known) then return known == true end
     end
     return false
 end
@@ -111,15 +113,23 @@ local function SpellName()
     return "Astral Recall"
 end
 
+-- Saved labels are informational; executable spell names come from the known spell identity.
+function H.NameOf(kind)
+    if kind == "spell" then return SpellName() end
+    if kind == "item" then return "Hearthstone" end
+    return nil
+end
+
 -- The ways home this character has: { { kind = "item" | "spell", id, name, cooldown (seconds), left (seconds before it can be used now) } }. A cooldown
--- that cannot be read counts as ready.
+-- that cannot be read is excluded until a readable answer arrives.
 function H.Sources()
     local list = {}
-    if F.OwnedKnown(H.ITEM) and F.OwnedKnown(H.ITEM) > 0 then
-        list[#list + 1] = { kind = "item", id = H.ITEM, name = "Hearthstone", cooldown = H.ITEM_COOLDOWN, left = H.ItemLeft() or 0 }
+    local owned, itemLeft, spellLeft = F.OwnedKnown(H.ITEM), H.ItemLeft(), H.SpellLeft()
+    if owned and owned > 0 and itemLeft ~= nil then
+        list[#list + 1] = { kind = "item", id = H.ITEM, name = "Hearthstone", cooldown = H.ITEM_COOLDOWN, left = itemLeft }
     end
-    if SpellKnown() then
-        list[#list + 1] = { kind = "spell", id = H.SPELL, name = SpellName(), cooldown = H.SPELL_COOLDOWN, left = H.SpellLeft() or 0 }
+    if SpellKnown() and spellLeft ~= nil then
+        list[#list + 1] = { kind = "spell", id = H.SPELL, name = SpellName(), cooldown = H.SPELL_COOLDOWN, left = spellLeft }
     end
     return list
 end
@@ -165,9 +175,11 @@ function H.Dump()
     end
 end
 
--- The seconds left before the way home of that kind ("item" or "spell") can be used now (0 when ready or when it cannot be read).
+-- The seconds left before the way home of that kind can be used, or nil when unavailable.
 function H.LeftOf(kind)
-    return (kind == "spell" and H.SpellLeft() or kind == "item" and H.ItemLeft() or 0) or 0
+    if kind == "spell" then return H.SpellLeft() end
+    if kind == "item" then return H.ItemLeft() end
+    return nil
 end
 
 -- What the planned route depends on, as text: the bind location, and for each way home whether it can be used now (else the minutes left in fives).

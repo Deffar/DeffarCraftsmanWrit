@@ -191,6 +191,10 @@ end
 -- The press of a row's A or T button. With TSM as the price source the T search runs (TSM's own window is brought up first when the game's is
 -- showing); otherwise Auctionator's list is made (the game's window is brought back first when TSM's is on top of it).
 function Sh.Search(writ)
+    if #Sh.Terms(writ) == 0 then
+        F.Print("the required items are already held: nothing to buy.")
+        return false
+    end
     local function After(fn)   -- (TSM builds its window a moment after its tab is clicked)
         if type(C_Timer) == "table" and type(C_Timer.After) == "function" then C_Timer.After(0.6, fn) else fn() end
     end

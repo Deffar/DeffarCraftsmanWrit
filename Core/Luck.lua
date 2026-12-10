@@ -37,16 +37,34 @@ end
 ---------------------------------------------------------------------------
 
 function L.CharKey()
-    local name = type(UnitName) == "function" and UnitName("player") or nil
-    local realm = type(GetRealmName) == "function" and GetRealmName() or nil
-    return (F.String(name) and name or "?") .. "-" .. (F.String(realm) and realm or "?")
+    -- UnitName has returned only the first word of a two-part name (FOR-0168). Never share a short-name or unknown-name record.
+    -- The realm only tells realms apart (Forever has one): when the client gives none, the key still has the full name, so the character is never paused.
+    local name, realm
+    if type(GetUnitName) == "function" then name = GetUnitName("player", true) end
+    for _, call in ipairs({ "GetRealmName", "GetNormalizedRealmName" }) do
+        if type(_G[call]) == "function" then
+            local ok, value = pcall(_G[call])
+            if ok and F.String(value) and value ~= "" then realm = value; break end
+        end
+    end
+    if not F.String(name) or name == "" then return nil end
+    return name .. "-" .. (realm or "?")
 end
 
 local function Char()
     local db = F.db
     if not db then return nil end
-    if type(db.chars) ~= "table" then db.chars = {} end
     local key = L.CharKey()
+    if not key then
+        if not L.warnedIdentity then
+            L.warnedIdentity = true
+            local ok, raw = pcall(function() return tostring(type(GetUnitName) == "function" and GetUnitName("player", true) or nil) end)
+            F.Print("full character name unavailable (the client gave " .. (ok and raw or "an error") .. "): character records are paused; Session and Lifetime still count.")
+        end
+        return nil
+    end
+    L.warnedIdentity = nil
+    if type(db.chars) ~= "table" then db.chars = {} end
     local char = db.chars[key]
     if type(char) ~= "table" then char = {}; db.chars[key] = char end
     if type(char.luck) ~= "table" then char.luck = {} end
@@ -194,8 +212,19 @@ end
 -- BAG_UPDATE_DELAYED: a Coin Pouch less in the bags than at the last look is a pouch used (or sold or thrown away: then no money line comes).
 function L.OnBags()
     local now = GetTime()
+    local counts = {}
     for id in pairs(L.POUCHES) do
-        local count = F.Owned(id)
+        counts[id] = F.OwnedKnown(id)
+        if counts[id] == nil then
+            L.uses, L.moneys, L.rebase = {}, {}, true
+            return false
+        end
+    end
+    if L.rebase then
+        L.counts, L.uses, L.moneys, L.rebase = counts, {}, {}, nil
+        return false
+    end
+    for id, count in pairs(counts) do
         local before = L.counts[id]
         if before and count < before then
             for _ = 1, before - count do L.uses[#L.uses + 1] = { id = id, time = now } end
@@ -308,5 +337,6 @@ end
 -- Starts again: the lists of the last look at the bags (a test or a reload begins with the bags as they are).
 function L.Start()
     L.uses, L.moneys, L.counts = {}, {}, {}
+    L.rebase = nil
     byQuest = nil
 end

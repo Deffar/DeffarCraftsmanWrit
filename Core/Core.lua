@@ -343,7 +343,7 @@ events:SetScript("OnEvent", function(self, event, arg1, arg2)
     else
         if event == "QUEST_TURNED_IN" then F.Luck.OnTurnIn(arg1) end
         if event == "MAIL_SHOW" or event == "MAIL_INBOX_UPDATE" or event == "MAIL_CLOSED" or event == "UPDATE_PENDING_MAIL" then F.Mail.OnEvent(event) end
-        if event == "BAG_UPDATE_DELAYED" then F.Luck.OnBags(); F.CrateLuck.OnBags() end
+        if event == "BAG_UPDATE_DELAYED" then F.Luck.OnBags(); F.CrateLuck.OnBags(); F.CrateFill.OnBags(); F.MailUI.OnInboxUpdate() end
         F.UI.RefreshSoon()
         F.LuckUI.RefreshSoon()
         F.RouteUI.RefreshSoon()

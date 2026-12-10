@@ -180,6 +180,7 @@ function Ro.Candidates(writs, ctx)
         return a.quest < b.quest
     end)
     local bags, mail, result = {}, {}, { missing = {} }
+    local incomplete = {}
     local function Pool(pool, source, id)
         if pool[id] == nil then pool[id] = source(id) end
         return pool[id]
@@ -208,15 +209,20 @@ function Ro.Candidates(writs, ctx)
         if ok and (ctx.ready[writ.quest] == true or slots > 0) then
             result[#result + 1] = { writ = writ, mail = slots > 0, slots = slots, stacks = 1 + #writ.goods }
         elseif not ok and Pool(bags, ctx.bags, writ.doc) + Pool(mail, ctx.mail, writ.doc) >= 1 then
-            local items = {}
-            for _, id in ipairs(ids) do
-                if id ~= writ.doc then
-                    local lack = need[id] - Pool(bags, ctx.bags, id) - Pool(mail, ctx.mail, id)
-                    if lack > 0 then items[#items + 1] = { id = id, qty = lack } end
-                end
-            end
-            if #items > 0 then result.missing[#result.missing + 1] = { writ = writ, items = items } end
+            incomplete[#incomplete + 1] = writ
         end
+    end
+    -- Deficit recommendations share only stock left after every feasible route candidate has been selected.
+    for _, writ in ipairs(incomplete) do
+        local need, items = Ro.Need(writ), {}
+        for id, qty in pairs(need) do
+            local fromBags = math.min(qty, Pool(bags, ctx.bags, id))
+            local fromMail = math.min(qty - fromBags, Pool(mail, ctx.mail, id))
+            bags[id], mail[id] = bags[id] - fromBags, mail[id] - fromMail
+            local lack = qty - fromBags - fromMail
+            if id ~= writ.doc and lack > 0 then items[#items + 1] = { id = id, qty = lack } end
+        end
+        if #items > 0 then result.missing[#result.missing + 1] = { writ = writ, items = items } end
     end
     return result
 end

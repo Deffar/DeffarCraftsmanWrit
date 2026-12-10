@@ -49,6 +49,8 @@ function D.Read(id)
         local good, info = pcall(api.GetCommoditySearchResultInfo, id, index)
         if good and F.Table(info) and F.Integer(info.quantity, 1, 2147483647) and F.Number(info.unitPrice) and info.unitPrice > 0 then
             levels[#levels + 1] = { quantity = info.quantity, price = info.unitPrice }
+        else
+            return nil, "partial"
         end
     end
     if #levels == 0 then return nil, "empty" end
@@ -86,11 +88,14 @@ function D.Capture(id)
             D.gen[id] = mine
             After(D.EMPTY_WAIT, function()
                 if D.gen[id] ~= mine then return end   -- (a newer answer came in: this one is out of date)
-                local again = D.Read(id)
+                local again, reason = D.Read(id)
                 if again then
                     D.ladders[id] = { levels = again, time = Now() }
-                else
+                elseif reason == "empty" then
                     D.ladders[id] = nil
+                else
+                    D.lastWhy = reason
+                    return
                 end
                 D.DropWon(id)
                 Changed()

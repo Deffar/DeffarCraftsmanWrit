@@ -42,6 +42,7 @@ local state = { page = 1, rank = nil, search = "", selected = nil, bags = false 
 local DETAIL_LINE = 17
 local frame, rows = nil, {}
 local list, all = {}, {}
+local fillFocus
 U.state, U.rows = state, rows
 
 local function HideTip()
@@ -444,6 +445,11 @@ function U.Refresh()
     list = {}
     for _, row in ipairs(all) do if Matches(row) then list[#list + 1] = row end end
     Arrange(list)
+    local target = F.CrateFill.SetRows(frame, list, state.bags, SIDE, 2 - FILTER_Y)   -- center the 22px button on the 18px Search row
+    if target and target.crate.id ~= fillFocus then
+        state.selected, fillFocus = target.crate.id, target.crate.id
+        state.page = math.floor((target.index - 1) / PAGE) + 1
+    end
     Layout(Widths())
     for _, tab in ipairs(frame.tabs) do
         tab.selected = tab.rank == state.rank and not state.bags
@@ -532,6 +538,7 @@ function U.Refresh()
     frame.prev:SetShown(pages > 1)
     frame.next:SetShown(pages > 1)
     frame:SetHeight(foot + 36)
+    if F.CrateFill.button then F.Pointer.Sync(F.CrateFill.button) end
 end
 
 local pending
@@ -554,6 +561,7 @@ function U.Place()
     else
         frame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
     end
+    if F.CrateFill.button then F.Pointer.Sync(F.CrateFill.button) end
 end
 
 local function SortBy(key)
@@ -757,12 +765,17 @@ local function Build()
     handle:SetHeight(HANDLE_H)
     handle:EnableMouse(true)
     handle:RegisterForDrag("LeftButton")
-    handle:SetScript("OnDragStart", function() frame:StartMoving() end)
+    handle:SetScript("OnDragStart", function()
+        if type(InCombatLockdown) == "function" and InCombatLockdown() then return end
+        F.Pointer.Pause(F.CrateFill.button)
+        frame:StartMoving()
+    end)
     handle:SetScript("OnDragStop", function()
         frame:StopMovingOrSizing()
         local left, top = frame:GetLeft(), frame:GetTop()
         if F.db and F.Number(left) and F.Number(top) then F.db.crateLeft, F.db.crateTop = left, top end
         U.Place()
+        F.Pointer.Resume(F.CrateFill.button)
     end)
     local title = W.Text(frame, "GameFontNormal", GOLD)
     title:SetPoint("TOPLEFT", 36, -10)
@@ -933,6 +946,7 @@ function U.OpenFrom(main)
         frame:ClearAllPoints()
         frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
     end
+    if F.CrateFill.button then F.Pointer.Sync(F.CrateFill.button) end
 end
 
 -- The Crates Luck window's back arrow: this window opens with its top left at the given screen point (where that window was). Not saved.
@@ -942,6 +956,7 @@ function U.ShowAt(left, top)
         frame:ClearAllPoints()
         frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
     end
+    if F.CrateFill.button then F.Pointer.Sync(F.CrateFill.button) end
 end
 
 -- The Writs tab: this window closes and the main window opens with its top left where this one's was.

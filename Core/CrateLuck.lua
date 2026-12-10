@@ -137,12 +137,29 @@ end
 
 -- Windows in which items leave the bags for another reason than a fill (stored, traded, mailed, sold, posted): no fill is booked while one is up.
 local ELSEWHERE = { "BankFrame", "TradeFrame", "MerchantFrame", "MailFrame", "SendMailFrame", "AuctionHouseFrame", "GuildBankFrame", "VoidStorageFrame" }
+local watched = setmetatable({}, { __mode = "k" })
+local function Rebase() CL.counts = nil end
 local function ItemsMoveElsewhere()
+    local changed, shown = false, false
     for _, name in ipairs(ELSEWHERE) do
         local window = _G[name]
-        if F.Table(window) and F.Has(window, "IsShown") and window:IsShown() then return true end
+        if F.Table(window) then
+            if not watched[window] then
+                if not F.Has(window, "HookScript") then
+                    if not CL.warnedWindow then
+                        CL.warnedWindow = true
+                        F.Print("crate fill tracking paused: an item-moving window cannot be watched.")
+                    end
+                    return true
+                end
+                window:HookScript("OnShow", Rebase)
+                window:HookScript("OnHide", Rebase)
+                watched[window], changed = true, true
+            end
+            if F.Has(window, "IsShown") and window:IsShown() then shown = true end
+        end
     end
-    return false
+    return changed or shown
 end
 
 -- BAG_UPDATE_DELAYED: a crate that left the bags with a whole bundle of its materials is a fill. The first look only learns the counts; a look at
@@ -150,6 +167,8 @@ end
 -- material that left is given to one crate only.
 function CL.OnBags()
     Index()
+    -- A newly loaded or just-closed context breaks the comparison, including a bag event delivered after its OnHide.
+    local elsewhere = ItemsMoveElsewhere()
     local now = {}
     for id in pairs(byCrate) do
         now[id] = F.OwnedKnown(id)
@@ -162,7 +181,7 @@ function CL.OnBags()
     local before = CL.counts
     CL.counts = now
     if not before then return end
-    if ItemsMoveElsewhere() then Say("another window is moving items: nothing booked"); return end
+    if elsewhere then Say("an item-moving window changed: nothing booked"); return end
     local ids = {}
     for id in pairs(byCrate) do ids[#ids + 1] = id end
     table.sort(ids)

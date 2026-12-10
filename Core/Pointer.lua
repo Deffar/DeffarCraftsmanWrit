@@ -167,6 +167,7 @@ function P.MakeAccept(host, name, width)
     W.Skin(use, "Accept")   -- the same flat look and hover / press feel as every button
     use.accent = W.GOLD
     use:HookScript("OnEnter", function(self)
+        if self.tip then W.ShowTip(self, self.tip); return end
         if type(GameTooltip) == "table" then
             if not F.TipOwner(self, "ANCHOR_RIGHT") then return end
             GameTooltip:ClearLines()
@@ -272,12 +273,14 @@ function P.FillAccept(use, writ, short, count)
     end
     use.pending = nil
     use.keep = short == true
+    use:SetAttribute("macrotext", nil)
     if not writ then
         use.writ = nil
+        use:SetAttribute("type", nil)
+        use:SetAttribute("item", nil)
+        use:SetAttribute("spell", nil)
         if short then
-            use:SetAttribute("type", nil)
-            use:SetAttribute("item", nil)
-            use.label:SetText("Accept")
+            use.label:SetText(use.idleLabel or "Accept")
             use.idle = true   -- nothing to use: the greyed look of an idle button
             use.edge = nil
             W.Paint(use)
@@ -286,6 +289,17 @@ function P.FillAccept(use, writ, short, count)
         return true
     end
     use.writ = writ
+    if writ.fill then
+        use:SetAttribute("type", "macro")
+        use:SetAttribute("item", nil)
+        use:SetAttribute("spell", nil)
+        use:SetAttribute("macrotext", writ.fill)
+        use.label:SetText("Fill crate")
+        use.idle, use.accent, use.edge = false, S.GREENRGB, S.GREENRGB
+        W.Paint(use)
+        P.Sync(use)
+        return true
+    end
     if writ.hearth then   -- the way home: the Hearthstone (an item) or Astral Recall (a spell); the same secure button, set out of combat
         local home = writ.hearth
         use:SetAttribute("type", home.kind == "spell" and "spell" or "item")
@@ -628,6 +642,7 @@ regen:SetScript("OnEvent", function()
         pendingBuild = false
         P.Set(target)
     end
+    if F.CrateFill then F.CrateFill.Refresh() end
     P.SyncAll()
     -- the window may have changed in combat (a Stop, a writ accepted): its secure button is placed and filled again from the current plan
     if F.RouteUI and type(F.RouteUI.RefreshSoon) == "function" then F.RouteUI.RefreshSoon() end

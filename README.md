@@ -12,7 +12,7 @@ A World of Warcraft: Forever addon.
 - **Missing items:** a writ you carry without its goods is left out of the route; the list shows what to buy.
 - **Totals:** what all the writs shown cost, with the worst, average and best Coin Pouch luck, the reputation and what is left to Exalted.
 - **Luck window:** what the writs cost and what the Coin Pouches gave back. An optional Pouch check box adds the average pouch return to the figures.
-- **Crates, shopping list and mail windows**, a settings window and a short how-to list behind the golden ? (`/dcw guide`).
+- **Crates** (with a Fill crate button that opens one crate per click), **shopping list and mail windows**, a settings window and a short how-to list behind the golden ? (`/dcw guide`).
 - **Minimap button:** left-click opens the window (`/dcw minimap`).
 
 ## Notes

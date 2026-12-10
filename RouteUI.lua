@@ -61,7 +61,7 @@ local function Save()
         end
         if stop.hearth then   -- (a Hearthstone step: where it lands and what is used)
             list.hearth = { map = stop.map, x = stop.x, y = stop.y, zone = stop.zone, continent = stop.continent, town = stop.town, source = stop.source,
-                sourceId = stop.sourceId, sourceName = stop.sourceName }
+                sourceId = stop.sourceId, sourceName = stop.sourceName, done = stop.homeDone == true, low = stop.homeLow }
         end
         for _, writ in ipairs(stop.writs) do list[#list + 1] = writ.quest end
         quests[index] = list
@@ -212,7 +212,9 @@ end
 
 -- The pseudo writ the secure button takes for a Hearthstone step: { hearth = { kind, id, name, left } }.
 function U.HomeWrit(stop)
-    return { hearth = { kind = stop.source, id = stop.sourceId, name = stop.sourceName or "Hearthstone", left = F.Hearth.LeftOf(stop.source) } }
+    local left = F.Hearth.LeftOf(stop.source)
+    if left == nil then return nil end
+    return { hearth = { kind = stop.source, id = stop.sourceId, name = stop.sourceName or "Hearthstone", left = left } }
 end
 
 -- Whether the quest is one of the locked route's writs and the route is not finished.
@@ -370,6 +372,21 @@ end
 -- What the planned route depends on, as text: the free bag slots, the side, the map the player is in, the writs ready in the bags, what the mailbox holds and
 -- how many writs are handed in. The plan is kept while it is the same (a bag event or a hand-in changes it), so opening the window again, or pressing
 -- Start, does not plan again.
+local function StockKey()
+    local ids, order, parts = {}, {}, {}
+    for _, writ in ipairs(F.WRITS or {}) do
+        ids[writ.doc] = true
+        for _, good in ipairs(writ.goods) do ids[good.id] = true end
+    end
+    for id in pairs(ids) do order[#order + 1] = id end
+    table.sort(order)
+    for _, id in ipairs(order) do
+        local count = F.OwnedKnown(id)
+        parts[#parts + 1] = id .. ":" .. (count == nil and "?" or tostring(count)) .. ":" .. F.Mail.Count(id)
+    end
+    return table.concat(parts, ",")
+end
+
 local function Signature()
     local parts = { tostring(F.MailPlan.FreeSlots()), tostring(F.UI.MySide()), F.Hearth.Signature(), tostring(F.db and F.db.useHearth) }
     local player = F.Route.PlayerPoint()
@@ -378,13 +395,11 @@ local function Signature()
     for quest in pairs(F.UI.ReadySet()) do ready[#ready + 1] = quest end
     table.sort(ready)
     parts[#parts + 1] = table.concat(ready, ",")
-    local mail, done = 0, 0
+    local done = {}
     for _, writ in ipairs(F.WRITS or {}) do
-        mail = mail + F.Mail.Count(writ.doc)
-        for _, good in ipairs(writ.goods) do mail = mail + F.Mail.Count(good.id) end
-        if F.Reputation.Done(writ.quest) == true then done = done + 1 end
+        if F.Reputation.Done(writ.quest) == true then done[#done + 1] = writ.quest end
     end
-    parts[#parts + 1] = mail .. "/" .. done
+    parts[#parts + 1] = StockKey() .. "/" .. table.concat(done, ",")
     return table.concat(parts, "|")
 end
 
@@ -394,12 +409,7 @@ local function MaterialKey()
     local ready = {}
     for quest in pairs(F.UI.ReadySet()) do ready[#ready + 1] = quest end
     table.sort(ready)
-    local mail = 0
-    for _, writ in ipairs(F.WRITS or {}) do
-        mail = mail + F.Mail.Count(writ.doc)
-        for _, good in ipairs(writ.goods) do mail = mail + F.Mail.Count(good.id) end
-    end
-    return table.concat(ready, ",") .. "|" .. mail .. "|" .. tostring(F.MailPlan.FreeSlots())
+    return table.concat(ready, ",") .. "|" .. StockKey() .. "|" .. tostring(F.MailPlan.FreeSlots())
 end
 
 function U.CachedPlan()
@@ -432,17 +442,17 @@ end
 -- Whether the way home of a trip-home step has been used: its cooldown has started (it was up and now has time left, or it is near its whole length), so the
 -- player is on the way home or there, wherever the inn is placed. Not left to the position alone: the arrival spot of the Hearthstone and of Astral Recall
 -- is the inn, but the inn's place comes from a map list and the player may stand a little off it.
-local USED_JUMP, USED_NEAR_FULL = 30, 120
+local USED_JUMP = 30
 local function HomeUsed(stop)
+    if stop.homeDone then return true end
     local left = F.Hearth.LeftOf(stop.source)
-    if left <= 0 then
-        stop.homeLow = 0
-        return false
+    if left == nil then return false end
+    if stop.homeLow ~= nil and left > stop.homeLow + USED_JUMP then return true end
+    if stop.homeLow == nil or left < stop.homeLow then
+        if stop.homeLow == nil or left == 0 then stop.homeDirty = true end
+        stop.homeLow = left
     end
-    stop.homeLow = math.min(stop.homeLow or left, left)
-    if left > stop.homeLow + USED_JUMP then return true end
-    local whole = stop.source == "spell" and F.Hearth.SPELL_COOLDOWN or F.Hearth.ITEM_COOLDOWN
-    return F.Number(whole) and left > whole - USED_NEAR_FULL
+    return false
 end
 U.HomeUsed = HomeUsed
 
@@ -458,14 +468,19 @@ function U.StopIcon(stop)
 end
 
 local function StopDone(stop)
-    if stop.hearth then return AtInn(stop) or HomeUsed(stop) end
-    if stop.mailbox then   -- a mailbox step is done when every writ it takes has its items in the bags (or was accepted or handed in)
+    if stop.hearth then return stop.homeDone == true end
+    if stop.mailbox then   -- accepting a quest does not supply its goods: every required item must be carried until hand-in
+        local needed = {}
         for _, writ in ipairs(stop.fetch or {}) do
-            if F.Reputation.Done(writ.quest) ~= true and F.Reputation.OnQuest(writ.quest) ~= true then
+            if F.Reputation.Done(writ.quest) ~= true then
                 for id, qty in pairs(F.Route.Need(writ)) do
-                    if F.Owned(id) < qty then return false end
+                    needed[id] = (needed[id] or 0) + qty
                 end
             end
+        end
+        for id, qty in pairs(needed) do
+            local count = F.OwnedKnown(id)
+            if count == nil or count < qty then return false end
         end
         return true
     end
@@ -482,7 +497,12 @@ local function Progress()
     local plan = started and state.route or U.CachedPlan()
     local done, doneCount, current = {}, 0, nil
     if started then
+        local dirty = false
         for index, step in ipairs(plan.steps) do
+            if step.stop.hearth and index == state.current and not step.stop.homeDone then
+                if AtInn(step.stop) or HomeUsed(step.stop) then step.stop.homeDone, dirty = true, true end
+            end
+            if step.stop.homeDirty then step.stop.homeDirty, dirty = nil, true end
             -- a finished route stays finished until Stop (a quest flag that is cleared, by an abandoned and reset quest, must not bring the old steps back)
             done[index] = state.finished == true or StopDone(step.stop)
             if done[index] then doneCount = doneCount + 1 elseif not current then current = index end
@@ -492,12 +512,15 @@ local function Progress()
         for index = #plan.steps, 1, -1 do
             local after = plan.steps[index + 1]
             if plan.steps[index].stop.hearth and not done[index] and after and not after.stop.hearth and Near(after.stop, SKIP_HOME) then later = true end   -- (the stop after it is in reach: walked)
-            if plan.steps[index].stop.hearth and later and not done[index] then done[index], doneCount = true, doneCount + 1 end
+            if plan.steps[index].stop.hearth and later and not done[index] then
+                done[index], doneCount, plan.steps[index].stop.homeDone, dirty = true, doneCount + 1, true, true
+            end
             if done[index] and not plan.steps[index].stop.hearth then later = true end
         end
         current = nil
         for index = 1, #plan.steps do if not done[index] then current = index; break end end
         if current == nil and #plan.steps > 0 and state.finished ~= true then state.finished = true; state.finishedAt = U.Now(); Save() end
+        if dirty then Save() end
     end
     return plan, started, done, doneCount, current
 end
@@ -535,7 +558,8 @@ local function BaseLeg(stop)
     if stop.hearth then   -- no way to walk: the arrow says to use it, with the cooldown while it runs
         local left = F.Hearth.LeftOf(stop.source)
         leg.target.name = (stop.sourceName or "Hearthstone") .. " to " .. tostring(stop.town or stop.zone)
-        leg.target.text = left > 0 and ((stop.sourceName or "Hearthstone") .. " ready in " .. F.Hearth.Clock(left)) or ("Use " .. (stop.sourceName or "Hearthstone") .. ": 10 s cast")
+        if left == nil then leg.target.text = "Hearth cooldown unavailable"
+        else leg.target.text = left > 0 and ((stop.sourceName or "Hearthstone") .. " ready in " .. F.Hearth.Clock(left)) or ("Use " .. (stop.sourceName or "Hearthstone") .. ": 10 s cast") end
         return leg
     end
     if not player or (type(_G.UnitOnTaxi) == "function" and _G.UnitOnTaxi("player") == true) then return leg end
@@ -827,7 +851,10 @@ function U.Retarget()
         U.CheckHome()
         -- a trip home whose way home has just been used is done: the route moves on to the next step (the window and the arrow are drawn again)
         local step = state.route.steps[state.current]
-        if step and step.stop.hearth and U.HomeUsed(step.stop) then U.RefreshSoon() end
+        if step and step.stop.hearth then
+            local used = U.HomeUsed(step.stop)
+            if used or step.stop.homeDirty then U.RefreshSoon() end
+        end
         Follow(state.route, state.current)
     end
     if state.started and state.route and frame and frame.summary and frame.summary:IsShown() then U.TickSummary(state.route, nil, state.current) end
@@ -1147,6 +1174,12 @@ function U.OnMailClosed()
 end
 
 function U.StartStop()
+    -- Resolve a pending restore before a new Start can replace this character's saved route.
+    if not state.started and not state.restored then
+        U.Restore()
+        if state.started then return end
+        if not state.restored then F.Print("route: could not start: this character's saved data is not readable yet (try again in a moment)."); return end
+    end
     if state.started then
         U.Stop()
         return
@@ -1157,7 +1190,7 @@ function U.StartStop()
     local speed, _, speedText = F.Route.CheckSpeed()
     if speed ~= before then state.cache = nil end
     local plan = U.CachedPlan()
-    if #plan.steps == 0 then return end
+    if #plan.steps == 0 then F.Print("route: could not start: no writ is ready to hand in (the writ and its goods must be in your bags or the mailbox)."); return end
     Chat("travel speed: " .. speedText)
     state.cache = nil
     state.route, state.started, state.pinned, state.openMap, state.base, state.finished = plan, true, nil, not (F.db and F.db.openMapAtStart == false), LuckTotal(), nil
@@ -1172,9 +1205,10 @@ end
 -- built from the saved writs (the data is the addon's own); the window is built too, so that the once-a-second look at the leg runs with it closed.
 function U.Restore()
     if state.started or state.restored then return false end
-    state.restored = true
     local char = F.Luck and F.Luck.Char and F.Luck.Char() or nil
-    local saved = char and char.route
+    if not char then return false end
+    state.restored = true
+    local saved = char.route
     if type(saved) ~= "table" or type(saved.quests) ~= "table" then return false end
     local byQuest = {}
     for _, writ in ipairs(F.WRITS or {}) do byQuest[writ.quest] = writ end
@@ -1199,11 +1233,19 @@ function U.Restore()
             stop = nil
         end
         local home = type(list) == "table" and list.hearth
+        if home ~= nil and (type(home) ~= "table" or not F.Number(home.map) or not F.Number(home.x) or not F.Number(home.y)
+            or not ((home.source == "item" and home.sourceId == F.Hearth.ITEM) or (home.source == "spell" and home.sourceId == F.Hearth.SPELL))
+            or not F.String(home.sourceName) or home.sourceName == "") then
+            F.Print("saved route has an invalid trip home: route not resumed; Start makes a new route.")
+            return false
+        end
         if type(home) == "table" and F.Number(home.map) and F.Number(home.x) and F.Number(home.y) and (home.source == "item" or home.source == "spell") then   -- a Hearthstone step
-            stop = { key = "hearth:" .. #steps + 1 .. ":" .. home.map .. ":" .. home.x .. ":" .. home.y, hearth = true, npc = F.String(home.sourceName) and home.sourceName or "Hearthstone",
-                source = home.source, sourceId = F.Integer(home.sourceId, 1, 2147483647) and home.sourceId or nil, sourceName = F.String(home.sourceName) and home.sourceName or "Hearthstone",
+            local actionName = F.Hearth.NameOf(home.source)
+            stop = { key = "hearth:" .. #steps + 1 .. ":" .. home.map .. ":" .. home.x .. ":" .. home.y, hearth = true, npc = actionName,
+                source = home.source, sourceId = home.sourceId, sourceName = actionName,
                 town = F.String(home.town) and home.town or nil, zone = F.String(home.zone) and home.zone or nil, continent = F.String(home.continent) and home.continent or nil,
-                map = home.map, x = home.x, y = home.y, writs = {} }
+                map = home.map, x = home.x, y = home.y, writs = {}, homeDone = home.done == true,
+                homeLow = (F.Number(home.low) and home.low >= 0) and home.low or nil }
             steps[#steps + 1] = { stop = stop, points = 0, crossing = previous and stop.continent and previous ~= stop.continent and stop.continent or nil }
             previous = stop.continent or previous
             stop = nil
@@ -1237,7 +1279,13 @@ function U.Restore()
 end
 
 function U.RestoreSoon()
-    if type(_G.C_Timer) == "table" and type(_G.C_Timer.After) == "function" then _G.C_Timer.After(3, U.Restore) else U.Restore() end
+    local function Run()
+        U.Restore()
+        if not state.started and not state.restored and type(_G.C_Timer) == "table" and type(_G.C_Timer.After) == "function" then
+            _G.C_Timer.After(3, Run)
+        end
+    end
+    if type(_G.C_Timer) == "table" and type(_G.C_Timer.After) == "function" then _G.C_Timer.After(3, Run) else Run() end
 end
 
 local function Build()
@@ -1298,7 +1346,10 @@ local function Build()
     close:SetScript("OnClick", function() frame:Hide() end)   -- (a started route goes on)
     local start = W.MakeButton(frame, "Start", 54, 18)
     start:SetPoint("TOPRIGHT", close, "TOPLEFT", -6, 0)
-    start:SetScript("OnClick", function() U.StartStop() end)
+    start:SetScript("OnClick", function()   -- (a fault is said in chat, not left to the game's error display, which is often off)
+        local ok, why = pcall(U.StartStop)
+        if not ok then F.Print("route: could not start (" .. tostring(why) .. "). Please send this line.") end
+    end)
     start:HookScript("OnEnter", function(self)
         if type(GameTooltip) == "table" then
             if not F.TipOwner(self, "ANCHOR_RIGHT") then return end
