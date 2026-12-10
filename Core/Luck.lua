@@ -36,19 +36,37 @@ end
 -- The stores
 ---------------------------------------------------------------------------
 
+-- The key of a character is its exact full name and nothing else (FOR-0168, plans/decisions.md 2026-12-10, tasks/LESSONS.md "identity key"). UnitName has
+-- returned only the first word of a two-part name, so the full name comes from GetUnitName(unit, true). The realm is NEVER part of the key: all the characters
+-- are on one realm and the realm calls were empty or wrong in some sessions (a key that changes with the realm splits one character into two records).
 function L.CharKey()
-    -- UnitName has returned only the first word of a two-part name (FOR-0168). Never share a short-name or unknown-name record.
-    -- The realm only tells realms apart (Forever has one): when the client gives none, the key still has the full name, so the character is never paused.
-    local name, realm
-    if type(GetUnitName) == "function" then name = GetUnitName("player", true) end
-    for _, call in ipairs({ "GetRealmName", "GetNormalizedRealmName" }) do
-        if type(_G[call]) == "function" then
-            local ok, value = pcall(_G[call])
-            if ok and F.String(value) and value ~= "" then realm = value; break end
-        end
+    local name
+    if type(GetUnitName) == "function" then
+        local ok, value = pcall(GetUnitName, "player", true)
+        if ok then name = value end
     end
     if not F.String(name) or name == "" then return nil end
-    return name .. "-" .. (realm or "?")
+    return name
+end
+
+-- Records saved by 0.1.0 and 0.1.1 are keyed "Name-Realm" (or "Name-?"). The one belonging to this character moves under its plain name, whole, nothing
+-- dropped: the key must be exactly "<name>-<something>", so a short-name record ("Taric-...") is never taken for "Taric Protector". More than one real
+-- candidate is ambiguous: none is moved (the history stays in the file) and the character starts a fresh record.
+local function MigrateLegacy(chars, key)
+    local prefix = key .. "-"
+    local found, unknownRealm
+    for saved, record in pairs(chars) do
+        if type(saved) == "string" and saved:sub(1, #prefix) == prefix and type(record) == "table" then
+            if saved == prefix .. "?" then
+                unknownRealm = saved
+            else
+                if found then return end
+                found = saved
+            end
+        end
+    end
+    found = found or unknownRealm
+    if found then chars[key] = chars[found]; chars[found] = nil end
 end
 
 local function Char()
@@ -65,6 +83,7 @@ local function Char()
     end
     L.warnedIdentity = nil
     if type(db.chars) ~= "table" then db.chars = {} end
+    if type(db.chars[key]) ~= "table" then MigrateLegacy(db.chars, key) end
     local char = db.chars[key]
     if type(char) ~= "table" then char = {}; db.chars[key] = char end
     if type(char.luck) ~= "table" then char.luck = {} end

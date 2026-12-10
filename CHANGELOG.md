@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Characters: saved records are kept by the character's full name only (records saved with a realm move over by themselves)
+
 ## 0.1.1
 
 First release.

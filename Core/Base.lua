@@ -1,7 +1,7 @@
 -- Deffar Craftsman's Writ: the small things every file uses. Accessible-value guards (the same pattern as the other Forever addons, FOR-0008 and
 -- FOR-0009), chat output, money text and the item reads (icon, quality, name, link). No frames, no events, no saved data of its own.
 local addonName, F = ...
-F.VERSION = "0.1.1"
+F.VERSION = "0.1.2"
 F.CALLER = addonName   -- Auctionator wants the calling addon's name as its first argument
 
 local MAX_INT = 9007199254740991
