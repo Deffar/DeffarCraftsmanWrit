@@ -53,6 +53,9 @@ end
 -- dropped: the key must be exactly "<name>-<something>", so a short-name record ("Taric-...") is never taken for "Taric Protector". More than one real
 -- candidate is ambiguous: none is moved (the history stays in the file) and the character starts a fresh record.
 local function MigrateLegacy(chars, key)
+    -- A character name has no hyphen, so a saved key with a hyphen right after the name is a legacy "Name-Realm" one. A name that itself contains a hyphen
+    -- would make a plain key of another character look like one: no migration then.
+    if key:find("-", 1, true) then return end
     local prefix = key .. "-"
     local found, unknownRealm
     for saved, record in pairs(chars) do

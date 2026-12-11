@@ -62,6 +62,22 @@ local function Changed()
     if F.CratesUI and F.CratesUI.RefreshSoon then F.CratesUI.RefreshSoon() end
 end
 
+-- A search at the auction house (the [A] button, or any listing the game reports) settles in pieces: the game's listings arrive, then Auctionator or TSM
+-- write the price they saw, a moment later. Every window that shows prices looks again at these seconds after a search, so the new price shows without
+-- waiting for something else to refresh the window. Several answers in one second count as one search.
+D.FOLLOW = { 1, 2, 4, 8, 15, 30 }
+function D.Watch()
+    local now = Now()
+    if D.watchedAt and now - D.watchedAt < 1 then return end
+    D.watchedAt = now
+    for _, seconds in ipairs(D.FOLLOW) do
+        After(seconds, function()
+            Changed()
+            if F.UI and F.UI.RefreshSoon then F.UI.RefreshSoon() end
+        end)
+    end
+end
+
 -- Forgets the purchases of an item that were announced as won (the listings now held already show them); requests still waiting for their
 -- announcement stay.
 function D.DropWon(id)
@@ -78,6 +94,7 @@ end
 D.seen, D.seenWanted, D.lastWhy = 0, 0, nil   -- how many answers the game gave, how many were about a crate or a material, why the last one kept nothing
 function D.Capture(id)
     D.seen = D.seen + 1
+    D.Watch()
     if not (F.Integer(id, 1, 2147483647) and D.Wanted(id)) then return false end
     D.seenWanted = D.seenWanted + 1
     local levels, why = D.Read(id)

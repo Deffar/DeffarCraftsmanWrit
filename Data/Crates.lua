@@ -8,6 +8,8 @@ F.CRATE_RANKS = { "Apprentice", "Journeyman", "Expert", "Artisan" }
 F.CRATE_FAVOR = { [1] = { 5, 10, 15, 20 }, [2] = { 10, 20, 30, 40 } }
 -- the silver a hand-in pays, per point of Favor (copper): 50, so a crate of 5 Favor pays 2s50c
 F.CRATE_REFUND_PER_COIN = 50
+-- the sealed crates a filled crate becomes: item, quality (1 white, 2 green) and rank; their Favor is CRATE_FAVOR[quality][rank] (GD-0014)
+F.SEALED_CRATES = { { id = 248765, quality = 1, rank = 1 }, { id = 248766, quality = 1, rank = 2 }, { id = 248767, quality = 1, rank = 3 }, { id = 248768, quality = 1, rank = 4 }, { id = 248770, quality = 2, rank = 1 }, { id = 248771, quality = 2, rank = 2 }, { id = 248772, quality = 2, rank = 3 }, { id = 248773, quality = 2, rank = 4 } }
 -- where the sealed crate is turned in, by side (uiMapId, coordinates as percent of the map)
 F.CRATE_HANDIN = {
     A = { npc = "Marcy Baker", zone = "Redridge Mountains", map = 1433, x = 9.5, y = 71 },

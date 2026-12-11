@@ -1427,6 +1427,7 @@ local function Build()
     frame.note:SetWordWrap(true)
     frame.note:SetJustifyV("TOP")
     frame:SetScript("OnShow", function() U.Refresh() end)
+    F.UI.Track("route", frame)
     -- the ticker: a started route looks at its leg again once a second, with the window open or not
     local ticker, since = CreateFrame("Frame"), 0
     ticker:SetScript("OnUpdate", function(_, elapsed)

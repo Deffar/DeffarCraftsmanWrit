@@ -89,6 +89,22 @@ function C.Held(price, owned, bags)
     return rows
 end
 
+-- The Merchant's Favor the sealed crates held are worth once handed in: { total, list = { { id, count, favor (one), quality, rank } } }. `held(id)` gives the
+-- count carried (bags, bank, mail) or nil/0.
+function C.Pending(held)
+    local total, list = 0, {}
+    for _, sealed in ipairs(F.SEALED_CRATES or {}) do
+        local count = held and held(sealed.id) or 0
+        local table_ = F.CRATE_FAVOR and F.CRATE_FAVOR[sealed.quality]
+        local favor = table_ and table_[sealed.rank] or nil
+        if F.Integer(count, 1, 1000000) and favor then
+            total = total + count * favor
+            list[#list + 1] = { id = sealed.id, count = count, favor = favor, quality = sealed.quality, rank = sealed.rank }
+        end
+    end
+    return total, list
+end
+
 -- The cost of the next `count` units of a ladder ({ { quantity, price } } cheapest first), from `cursor` ({ level, left } = where the last purchase stopped),
 -- or nil when the ladder has fewer units. Returns the cost and the cursor after.
 local function Take(levels, cursor, count)

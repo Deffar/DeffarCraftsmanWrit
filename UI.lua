@@ -352,7 +352,8 @@ end
 -- A flat one-line input box (as Deffar Profession Profit's budget boxes): `current()` gives the saved text, `commit(text)` runs when Enter is pressed or the box
 -- loses focus (the caller saves and refreshes), Escape puts the saved text back. `numeric` takes digits only. As Profession Profit's Budget box: an optional
 -- `icon` (a texture path, the money unit) and grey `hint` text ("empty = all gold") sit to the right of the box and show while it is empty.
-local function MakeInput(parent, width, maxLetters, numeric, current, commit, tip, hint, icon)
+-- An optional `live(text)` runs on every keystroke of the human (not on a text set by code), so what depends on the box follows as it is typed.
+local function MakeInput(parent, width, maxLetters, numeric, current, commit, tip, hint, icon, live)
     local box = CreateFrame("EditBox", nil, parent)
     box:SetSize(width, 18)
     box.fill, box.edges = Box(box, { 0.06, 0.06, 0.07 }, { 0.34, 0.34, 0.37 })
@@ -395,7 +396,10 @@ local function MakeInput(parent, width, maxLetters, numeric, current, commit, ti
     end)
     box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
     box:SetScript("OnEscapePressed", function(self) self:SetText(current()); self:ClearFocus() end)
-    box:SetScript("OnTextChanged", Hint)
+    box:SetScript("OnTextChanged", function(self, user)
+        Hint()
+        if user and live then live(self:GetText()) end
+    end)
     box:SetScript("OnEnter", function(self) ShowControlTip(self, tip) end)
     box:SetScript("OnLeave", HideTip)
     Hint()
@@ -1540,6 +1544,7 @@ local function Build()
     frame.measure:Hide()
     if type(UISpecialFrames) == "table" then UISpecialFrames[#UISpecialFrames + 1] = "DeffarCraftsmansWritFrame" end
     frame:SetScript("OnShow", function() U.Refresh() end)
+    U.Track("writs", frame)
 
     -- the drag handle covers the title strip only, left of the X: nothing clickable sits under it
     local handle = CreateFrame("Frame", nil, frame)
@@ -1643,9 +1648,53 @@ function U.BagsTab()
     return state.bags == true
 end
 
+-- The window that was open when the human last closed one of the addon's windows, and where it was (F.db.lastWindow, lastLeft, lastTop): /dcw and the
+-- minimap button open that one again, there. Every window calls U.Track(key, frame) once, when it is built. A window swap (the Crates tab, the back
+-- arrow) hides one and shows the next, so the last write is the window that is still up.
+U.LAST = { writs = "UI", crates = "CratesUI", luck = "LuckUI", crateluck = "CrateLuckUI", route = "RouteUI" }
+U.LAST_ORDER = { "crates", "luck", "crateluck", "route" }
+
+function U.Track(key, window)
+    window:HookScript("OnShow", function() if F.db then F.db.lastWindow = key end end)
+    window:HookScript("OnHide", function(self)
+        local left, top = self:GetLeft(), self:GetTop()
+        if F.db and F.Number(left) and F.Number(top) then F.db.lastWindow, F.db.lastLeft, F.db.lastTop = key, left, top end
+    end)
+end
+
+-- Opens the window that was open last, where it was; the main window when nothing is remembered.
+function U.OpenLast()
+    local db = F.db or {}
+    local key, left, top = db.lastWindow, db.lastLeft, db.lastTop
+    if not (F.Number(left) and F.Number(top)) then left, top = nil, nil end
+    local module = key and key ~= "writs" and U.LAST[key] and F[U.LAST[key]] or nil
+    if not module then U.ShowAt(left, top); return end
+    if key == "route" then
+        module.OpenFrom({ GetLeft = function() return left end, GetTop = function() return top end, Hide = function() end })
+    elseif key == "crates" then
+        module.ShowAt(left, top)
+    else
+        module.Show()
+        if left then
+            local window = module.Frame()
+            window:ClearAllPoints()
+            window:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+        end
+    end
+end
+
+-- /dcw and the minimap button: an open window of the addon closes (and is remembered); with none open the last one opens again.
 function U.Toggle()
     U.Frame()
-    if frame:IsShown() then frame:Hide() else frame:Show() end
+    if frame:IsShown() then frame:Hide(); return end
+    for _, key in ipairs(U.LAST_ORDER) do
+        local module = F[U.LAST[key]]
+        if module and module.IsShown and module.IsShown() then
+            if key == "route" then module.Toggle() else module.Hide() end
+            return
+        end
+    end
+    U.OpenLast()
 end
 
 function U.Show()
@@ -1669,7 +1718,7 @@ U.W = { Box = Box, Text = Text, SetText = SetText, MakeButton = MakeButton, Skin
     AddClear = AddClear, GOLD = GOLD, TEXT = TEXT, GREY = GREY, DIVIDER = DIVIDER, ROW = ROW, ROWALT = ROWALT, ROWHOVER = ROWHOVER, TAB_BAR = TAB_BAR,
     SIDE = SIDE, ROW_H = ROW_H, ROW_GAP = ROW_GAP, PAGE = PAGE, ICON = ICON, TAB_Y = TAB_Y, TAB_H = TAB_H, TAB_W = TAB_W, TAB_SHIFT = TAB_SHIFT,
     HANDLE_H = HANDLE_H, UNKNOWN_ICON = "Interface\\Icons\\INV_Misc_QuestionMark", ModeTabs = ModeTabs, MODE_W = MODE_W, GEAR_X = GEAR_X, GUIDE_X = GUIDE_X, MODE_X = MODE_X, ForwardClicks = ForwardClicks,
-    HEAD_Y = HEAD_Y, ROWS_Y = ROWS_Y, FOOT_Y = FOOT_Y, CHECK_Y = CHECK_Y, ROW_PITCH = ROW_PITCH, BuildReputation = BuildReputation,
+    HEAD_Y = HEAD_Y, ROWS_Y = ROWS_Y, FOOT_Y = FOOT_Y, CHECK_Y = CHECK_Y, ROW_PITCH = ROW_PITCH, REP_BAR_Y = REP_BAR_Y, FAVOR_H = FAVOR_H, BuildReputation = BuildReputation,
     MakeCheck = MakeCheck, MakeInput = MakeInput, CAPTION_W = CAPTION_W, SLOT_W = SLOT_W }
 
 -- The width the window has now: the Crates window takes the same, so the two look alike when one replaces the other.

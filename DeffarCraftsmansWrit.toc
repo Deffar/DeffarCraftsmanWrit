@@ -3,7 +3,7 @@
 ## Notes: Finds the cheapest reputation from Craftsman's Writs: what each writ and its goods cost at the auction house, the reputation it gives, the cost of one point and where to hand it in (/dcw).
 ## Author: Deffar
 ## Category: Professions
-## Version: 0.1.2
+## Version: 0.1.3
 ## OptionalDeps: Auctionator, TradeSkillMaster
 ## IconTexture: Interface\AddOns\DeffarCraftsmansWrit\icon.tga
 ## SavedVariables: DeffarCraftsmansWritDB

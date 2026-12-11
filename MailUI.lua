@@ -63,16 +63,22 @@ local function BagsWith(id)
     return arriving.expect
 end
 
-function U.Replan()
-    if not (F.Mail and F.MailPlan and F.UI and F.UI.MySide) then return end
+local function MakePlan()
+    if not (F.Mail and F.MailPlan and F.UI and F.UI.MySide) then return nil end
     local side = F.UI.MySide()
-    state.plan = F.MailPlan.Plan(F.WRITS or {}, {
+    return F.MailPlan.Plan(F.WRITS or {}, {
         -- the writs of the frozen list only once a press has frozen it (the next batch of the route is not offered: the bags would fill), else the route's mailbox step
         continent = Continent(), only = state.snapshot and state.snapshot.only or (F.RouteUI and F.RouteUI.FetchSet and F.RouteUI.FetchSet() or nil),
         items = F.Mail.items or {}, space = Slots(),
         bags = BagsWith, done = function(quest) return F.Reputation.Done(quest) == true end,
         mine = function(writ) return writ.side == nil or writ.side == side end, gain = (F.Reputation.Gainer()),
     })
+end
+
+function U.Replan()
+    local plan = MakePlan()
+    if not plan then return end
+    state.plan = plan
     U.Refresh()
     U.Highlight()
 end
@@ -392,6 +398,8 @@ end
 
 -- After each read of the mailbox: a plan made again (at once when a take is settling, else soon).
 function U.OnScan(why)
+    state.scanned = true
+    U.Reveal()
     if not U.Busy() then U.RefreshSoon() return end
     if (state.pending or 0) > 0 or why ~= "next frame" then return end
     U.Settle()
@@ -501,7 +509,7 @@ local function Build()
     local close = W.MakeButton(frame, "X", 22, 18)
     W.CloseStyle(close)
     close:SetPoint("TOPRIGHT", -8, -6)
-    close:SetScript("OnClick", function() frame:Hide(); U.Highlight() end)
+    close:SetScript("OnClick", function() state.dismissed = true; frame:Hide(); U.Highlight() end)   -- (closed by hand: it stays closed for this visit)
 
     -- the continent: two flat tabs under the title bar, the one in use gold
     frame.tabs = {}
@@ -621,16 +629,38 @@ local function HookMail()
     end
 end
 
+-- Whether the list has anything to say: at least one writ it could take, planned from this visit's first read of the mailbox (the saved mail is the last visit's
+-- until then). Goods in the bags or a writ in the mailbox that cannot be completed give a list of nothing, so they do not open it.
+function U.Relevant()
+    if not state.scanned then return false end
+    local plan = MakePlan()
+    return plan ~= nil and #plan.picks > 0
+end
+
+-- Shows the list when the mailbox is open, it has something to say and the human did not close it on this visit (called at MAIL_SHOW and after every read of
+-- the mailbox, which can bring the first writ).
+function U.Reveal()
+    if state.dismissed or type(_G.MailFrame) ~= "table" then return end
+    if frame and frame:IsShown() then return end
+    if not U.Relevant() then return end
+    U.Frame()
+    frame.anchoredTo = nil
+    U.Place()
+    frame:Show()
+end
+
 -- MAIL_SHOW / MAIL_CLOSED, from Core\Mail.lua
 function U.OnEvent(event)
     if event == "MAIL_SHOW" then
         HookMail()
         if type(_G.MailFrame) ~= "table" then return end
+        state.dismissed, state.scanned = nil, nil
         U.Frame()
         frame.anchoredTo = nil
         U.Place()
-        frame:Show()
+        U.Reveal()
     elseif event == "MAIL_CLOSED" then
+        state.dismissed, state.scanned = nil, nil
         U.Cancel()
         if frame then frame:Hide() end
         if F.RouteUI and F.RouteUI.OnMailClosed then F.RouteUI.OnMailClosed() end   -- (a started route is planned again for what the mailbox changed)

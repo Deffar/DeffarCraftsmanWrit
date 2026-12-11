@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.3
+
+- Crates: the Per coin limit takes silver and copper (no gold), and the price updates as you type
+- Crates: the Held tab shows Pending Favor, the Merchant's Favor your sealed crates will give
+- Fill crate: no more waiting message, it keeps using the top crate until none is left, and does nothing while you are casting
+- Prices found by an auction house search show in the windows as soon as they are known
+- /dcw opens the window you last closed, in the place you left it
+- Writs to take (mailbox) only opens when there is a writ to take
+
 ## 0.1.2
 
 - Characters: saved records are kept by the character's full name only (records saved with a realm move over by themselves)

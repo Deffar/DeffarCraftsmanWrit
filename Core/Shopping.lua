@@ -195,6 +195,7 @@ function Sh.Search(writ)
         F.Print("the required items are already held: nothing to buy.")
         return false
     end
+    if F.Depth and F.Depth.Watch then F.Depth.Watch() end   -- (the price the search finds shows in the windows as soon as it is known)
     local function After(fn)   -- (TSM builds its window a moment after its tab is clicked)
         if type(C_Timer) == "table" and type(C_Timer.After) == "function" then C_Timer.After(0.6, fn) else fn() end
     end

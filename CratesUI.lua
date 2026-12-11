@@ -431,6 +431,29 @@ local function PaintFill(row)
     W.Color(row.fill, color)
 end
 
+-- The Held tab's line under the Merchant's Favor counter: what the sealed crates carried will give once handed in. The buying rows are hidden on that tab,
+-- so the line takes the place of the first of them.
+function U.RefreshPending()
+    local line, hit = frame.pendingText, frame.pendingHit
+    if not line then return end
+    line:SetShown(state.bags == true)
+    frame.pendingLabel:SetShown(state.bags == true)
+    hit:SetShown(state.bags == true)
+    if not state.bags then return end
+    local total, list = F.Crates.Pending(F.Held)
+    frame.pendingList = list
+    local favor = F.Reputation.Favor()
+    -- the colons line up: the label ends where "Merchant's Favor:" ends on the counter above (that counter starts at its own left edge)
+    frame.pendingMeasure:SetText((favor and favor.name or "Merchant's Favor") .. ":")
+    local across = frame.pendingMeasure:GetStringWidth()
+    if F.Number(across) then
+        frame.pendingLabel:ClearAllPoints()
+        frame.pendingLabel:SetPoint("RIGHT", frame.favorText, "LEFT", across, frame.pendingDown)
+    end
+    local icon = favor and favor.icon and (" |T" .. tostring(favor.icon) .. ":15:15:0:0|t") or ""
+    line:SetText(S.Count(total) .. icon)
+end
+
 function U.Refresh()
     if not frame or not frame:IsShown() then return end
     local every
@@ -461,7 +484,8 @@ function U.Refresh()
     frame.bagsTab.label:SetText(W.BagsLabel(carried))   -- (how many kinds of crate are carried: a reason to look)
     W.PaintTab(frame.bagsTab)
     for _, control in ipairs(frame.controls) do control:SetShown(not state.bags) end   -- (the buying rows have nothing to say about crates already carried)
-    for _, box in ipairs({ frame.maxBox, frame.ceilingBox, frame.budgetBox }) do   -- (a box's hint and gold icon are not its children)
+    U.RefreshPending()
+    for _, box in ipairs({ frame.maxBox, frame.ceilingBox, frame.ceilingCopperBox, frame.budgetBox }) do   -- (a box's hint and coin icon are not its children)
         if box.icon then box.icon:SetShown(not state.bags) end
         if state.bags then box.hint:Hide() end
     end
@@ -524,7 +548,7 @@ function U.Refresh()
         frame.empty:Hide()
     end
     F.UI.RefreshReputation(frame)
-    if not state.bags then frame.maxBox.Reload(); frame.ceilingBox.Reload(); frame.budgetBox.Reload() end   -- (Reload shows a hint again)
+    if not state.bags then frame.maxBox.Reload(); frame.ceilingBox.Reload(); frame.ceilingCopperBox.Reload(); frame.budgetBox.Reload() end   -- (Reload shows a hint again)
     frame.stopCheck.mark:SetShown(F.db.crateStop == true)
     frame.divider:ClearAllPoints()
     frame.divider:SetPoint("TOPLEFT", frame, "TOPLEFT", SIDE, -foot)
@@ -672,11 +696,13 @@ local function ReadMoney(text)
 end
 
 local GOLD_ICON = "Interface\\MoneyFrame\\UI-GoldIcon"   -- (a bare number in a money box is gold, as Profession Profit's Budget box; the backslashes are doubled: Lua drops a single one and the coin never showed)
+local SILVER_ICON = "Interface\\MoneyFrame\\UI-SilverIcon"
+local COPPER_ICON = "Interface\\MoneyFrame\\UI-CopperIcon"
 
 local CONTROL_TIPS = {
     max = { "Max crates", { "Buy", "at most this many of a crate" }, { "Empty", "no limit" } },
     stop = { "Stop at next in line", { "On", "stop when a coin costs more than the next crate's" }, { "Off", "ignore the other crates" } },
-    ceiling = { "Max per coin", { "Stop", "when a coin costs more than this" }, { "Empty", "no limit" } },
+    ceiling = { "Max per coin", { "Stop", "when a coin costs more than this" }, { "Silver, copper", "both empty: no limit" } },
     budget = { "Budget", { "Stop", "when crates and materials cost more" }, { "Empty", "no limit" } },
 }
 
@@ -706,7 +732,7 @@ function BuildControls()
     local col1, col2, col3 = x0, x0 + 165, x0 + 335
     local function Box(label, column, y, numeric, maxLetters, current, commit, tip, icon)
         Label(label, column, y)
-        local box = W.MakeInput(frame, BOX_W, maxLetters, numeric, current, commit, tip, nil, icon)
+        local box = W.MakeInput(frame, BOX_W, maxLetters, numeric, current, commit, tip, nil, icon, commit)   -- (the rows below follow every keystroke)
         Place(box, column + LABEL_W, y)
         return box
     end
@@ -717,13 +743,25 @@ function BuildControls()
     end)
     Place(frame.stopCheck, col1, LIMIT_Y)
 
-    frame.ceilingBox = Box("Per coin", col2, LIMIT_Y, false, 12,
-        function() return F.db.crateCeiling and PlainMoney(F.db.crateCeiling) or "" end,
-        function(text)
-            local copper = ReadMoney(text)
-            if copper ~= false then F.db.crateCeiling = copper end
-            Changed()
-        end, CONTROL_TIPS.ceiling, GOLD_ICON)
+    -- Per coin: silver AND copper (a coin costs well under a gold), as Profession Profit's Min profit boxes; saved in copper as db.crateCeiling,
+    -- both boxes empty (or 0) = no limit
+    local function CeilingCommit()
+        local silver, copper = tonumber(frame.ceilingBox:GetText()) or 0, tonumber(frame.ceilingCopperBox:GetText()) or 0
+        if F.Integer(silver, 0, 20000000) and F.Integer(copper, 0, 99) then
+            local total = silver * 100 + copper
+            F.db.crateCeiling = total > 0 and total or nil
+        end
+        Changed()
+    end
+    Label("Per coin", col2, LIMIT_Y)
+    frame.ceilingBox = W.MakeInput(frame, 40, 6, true,
+        function() return F.db.crateCeiling and tostring(math.floor(F.db.crateCeiling / 100)) or "" end,
+        CeilingCommit, CONTROL_TIPS.ceiling, nil, SILVER_ICON, CeilingCommit)
+    Place(frame.ceilingBox, col2 + LABEL_W, LIMIT_Y)
+    frame.ceilingCopperBox = W.MakeInput(frame, 26, 2, true,
+        function() return F.db.crateCeiling and tostring(F.db.crateCeiling % 100) or "" end,
+        CeilingCommit, CONTROL_TIPS.ceiling, nil, COPPER_ICON, CeilingCommit)
+    Place(frame.ceilingCopperBox, col2 + LABEL_W + 60, LIMIT_Y)
 
     frame.budgetBox = Box("Budget", col3, LIMIT_Y, false, 14,
         function() return F.db.crateBudget and PlainMoney(F.db.crateBudget) or "" end,
@@ -740,7 +778,7 @@ function BuildControls()
             F.db.crateMax = (number and number >= 0 and number <= F.Crates.PLAN_CAP) and math.floor(number) or nil
             Changed()
         end, CONTROL_TIPS.max)
-    for _, control in ipairs({ frame.stopCheck, frame.maxBox, frame.ceilingBox, frame.budgetBox }) do frame.controls[#frame.controls + 1] = control end
+    for _, control in ipairs({ frame.stopCheck, frame.maxBox, frame.ceilingBox, frame.ceilingCopperBox, frame.budgetBox }) do frame.controls[#frame.controls + 1] = control end
 end
 
 local function Build()
@@ -756,6 +794,7 @@ local function Build()
     W.Box(frame, { 0, 0, 0, 0.92 }, { 0.20, 0.20, 0.20 })
     if type(UISpecialFrames) == "table" then UISpecialFrames[#UISpecialFrames + 1] = "DeffarCraftsmansWritCratesFrame" end
     frame:SetScript("OnShow", function() U.Refresh() end)
+    F.UI.Track("crates", frame)
     frame.measure = W.Text(frame, nil, TEXT)   -- never shown: only used to measure text widths
     frame.measure:Hide()
 
@@ -898,7 +937,43 @@ local function Build()
     frame.empty:Hide()
 
     BuildControls()
-    W.BuildReputation(frame)
+    W.BuildReputation(frame)   -- (the Favor counter the Pending Favor line hangs from)
+    -- the Held tab's Pending Favor line: under the Merchant's Favor counter, in its columns. The label starts where that counter's label starts, the number and
+    -- the coin end where its coin ends (two texts: the counter's width changes with its number); the hover lists the sealed crates and what each gives
+    local function Big(text)   -- (the size of the Favor counter: one and a half times a normal line)
+        local face, size, flags = text:GetFont()
+        if F.String(face) and F.Number(size) then text:SetFont(face, size * 1.5, flags) end
+    end
+    local down = -(LIMIT_Y + 9 - (W.REP_BAR_Y + W.FAVOR_H / 2))
+    frame.pendingLabel = W.Text(frame, nil, GREY, "RIGHT")   -- (its colon is put where the counter's colon is: U.RefreshPending)
+    frame.pendingLabel:SetPoint("RIGHT", frame.favorText, "LEFT", 100, down)
+    frame.pendingLabel:SetText("Pending Favor:")
+    Big(frame.pendingLabel)
+    frame.pendingLabel:Hide()
+    frame.pendingMeasure = W.Text(frame, nil, GREY)   -- never shown: the width of the counter's label
+    Big(frame.pendingMeasure)
+    frame.pendingMeasure:Hide()
+    frame.pendingDown = down
+    frame.pendingText = W.Text(frame, nil, TEXT, "RIGHT")
+    frame.pendingText:SetPoint("RIGHT", frame.favorText, "RIGHT", 0, down)
+    Big(frame.pendingText)
+    frame.pendingText:Hide()
+    frame.pendingHit = CreateFrame("Frame", nil, frame)
+    frame.pendingHit:SetPoint("TOPLEFT", frame.pendingLabel, "TOPLEFT")
+    frame.pendingHit:SetPoint("BOTTOMRIGHT", frame.pendingText, "BOTTOMRIGHT")
+    frame.pendingHit:EnableMouse(true)
+    frame.pendingHit:Hide()
+    frame.pendingHit:SetScript("OnEnter", function(self)
+        if type(GameTooltip) ~= "table" or not F.TipOwner(self, "ANCHOR_LEFT") then return end
+        GameTooltip:ClearLines()
+        S.Title(GameTooltip, "Pending Favor")
+        for _, entry in ipairs(frame.pendingList or {}) do
+            S.Line(GameTooltip, S.ItemQty(entry.id, F.ItemName(entry.id), entry.count), S.Count(entry.count * entry.favor))
+        end
+        if #(frame.pendingList or {}) == 0 then GameTooltip:AddLine(S.Grey("No sealed crate held"), 1, 1, 1) end
+        GameTooltip:Show()
+    end)
+    frame.pendingHit:SetScript("OnLeave", HideTip)
     frame.divider = frame:CreateTexture(nil, "BORDER")
     frame.divider:SetHeight(1)
     W.Color(frame.divider, W.DIVIDER)

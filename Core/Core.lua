@@ -7,7 +7,8 @@
 -- SavedVariables: DeffarCraftsmansWritDB, account-wide, schema version 1:
 --   version, sort (a Calc.KEYS key, default "perrep"; reset to it at every login), desc (true/false, absent = the key's default direction), rank (0 = all, 1-3 = Journeyman,
 --   Expert, Artisan), continent (a Calc.CONTINENTS name, absent = all), zone (a hand-in zone name, absent = all), status ("available" | "done" | "all": the writs not handed in, the ones handed in, both), pricedOnly, bothSides, writOnly (a writ held, bags, bank or mail, leaves the list without its goods), mailContinent / mailSlots (the mail window's pick list: the continent, and how many bag slots to fill, absent = every free one), autoSearch (booleans), ahAddon ("auto" | "tsm" | "auctionator"), tsmSource,
---   minimapHidden, minimapAngle, left/top (window position, optional).
+--   minimapHidden, minimapAngle, left/top (window position, optional)
+--   lastWindow ("writs" | "crates" | "luck" | "crateluck" | "route", the window open when one was last closed) and lastLeft/lastTop (where it was).
 -- Optional, from the Luck window (Core\Bought.lua, Core\Luck.lua, LuckUI.lua): bought, lots (what the auction house charged, per item), luck (lifetime
 --   books per writ), chars[character] = { luck, pouches, done, mail, diplomat, taxiKnown, route } (its books, its unopened Coin Pouches, the writ quests it handed in (never cleared), what its mailbox held when last open (item id -> count), its Diplomat rank, the flight nodes it has), taxi (the flight nodes the game listed, per continent map: Core\Taxi.lua), pointerLeft/pointerTop (the arrow's place), luckScope ("session" | "char" |
 --   "life"), luckSort (a column key), luckDesc, luckLeft/luckTop (the Luck window's position).
@@ -79,6 +80,9 @@ local function CleanDB(saved)
     if saved.pointerLeft ~= nil and not (F.Number(saved.pointerLeft) and F.Number(saved.pointerTop)) then saved.pointerLeft, saved.pointerTop = nil, nil end
     if saved.luckLeft ~= nil and not (F.Number(saved.luckLeft) and F.Number(saved.luckTop)) then saved.luckLeft, saved.luckTop = nil, nil end
     if saved.left ~= nil and not (F.Number(saved.left) and F.Number(saved.top)) then saved.left, saved.top = nil, nil end
+    -- the window open when one was last closed and where it was (UI.lua `Track`): a name of the list and a place, or nothing
+    if saved.lastWindow ~= nil and not (F.String(saved.lastWindow) and F.UI.LAST[saved.lastWindow]) then saved.lastWindow = nil end
+    if saved.lastLeft ~= nil and not (F.Number(saved.lastLeft) and F.Number(saved.lastTop)) then saved.lastLeft, saved.lastTop = nil, nil end
     return saved
 end
 

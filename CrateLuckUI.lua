@@ -434,6 +434,7 @@ local function Build()
     W.Box(frame, { 0, 0, 0, 0.92 }, { 0.20, 0.20, 0.20 })
     if type(UISpecialFrames) == "table" then UISpecialFrames[#UISpecialFrames + 1] = "DeffarCraftsmansWritCrateLuckFrame" end
     frame:SetScript("OnShow", function() U.Refresh() end)
+    F.UI.Track("crateluck", frame)
     frame.measure = W.Text(frame, nil, TEXT)   -- never shown: only used to measure text widths
     frame.measure:Hide()
 
