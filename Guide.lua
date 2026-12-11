@@ -9,7 +9,7 @@ local G = {}
 F.Guide = G
 
 -- The versions whose news is this guide (a version with no entry shows nothing after the update).
-G.NEW_IN = { ["0.1.0"] = true, ["0.1.1"] = true, ["0.1.2"] = true, ["0.1.3"] = true }
+G.NEW_IN = { ["0.1.0"] = true, ["0.1.1"] = true, ["0.1.2"] = true, ["0.1.3"] = true, ["0.1.4"] = true }
 
 G.STEPS = {
     { "Type /dcw or click the minimap button." },   -- (a group with no heading: the first step, above Buy)

@@ -398,7 +398,7 @@ end
 
 -- After each read of the mailbox: a plan made again (at once when a take is settling, else soon).
 function U.OnScan(why)
-    state.scanned = true
+    if F.Mail.open then state.scanned = true end   -- (a read away from a mailbox, after a purchase or at login, is not this visit's)
     U.Reveal()
     if not U.Busy() then U.RefreshSoon() return end
     if (state.pending or 0) > 0 or why ~= "next frame" then return end
@@ -640,7 +640,7 @@ end
 -- Shows the list when the mailbox is open, it has something to say and the human did not close it on this visit (called at MAIL_SHOW and after every read of
 -- the mailbox, which can bring the first writ).
 function U.Reveal()
-    if state.dismissed or type(_G.MailFrame) ~= "table" then return end
+    if state.dismissed or not F.Mail.open or type(_G.MailFrame) ~= "table" then return end   -- (only with a mailbox open: reads also come when it is closed)
     if frame and frame:IsShown() then return end
     if not U.Relevant() then return end
     U.Frame()

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- Writs to take (mailbox): no longer comes up after the mailbox is closed
+
 ## 0.1.3
 
 - Crates: the Per coin limit takes silver and copper (no gold), and the price updates as you type
