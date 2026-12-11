@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5
+
+- Writs to take (mailbox): no longer comes back after the mailbox is closed
+- Writs to take (mailbox): can be moved, and Escape closes it; it starts in its usual place at the next mailbox visit
+- Drop-down lists close with Escape
+
 ## 0.1.4
 
 - Writs to take (mailbox): no longer comes up after the mailbox is closed

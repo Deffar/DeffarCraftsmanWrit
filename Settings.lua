@@ -226,6 +226,7 @@ local function ChoiceRow(parent, text, help, width, choices, get, set)
     popup:EnableMouse(true)
     Box(popup, { 0.04, 0.04, 0.05 }, { 0.45, 0.45, 0.5 })
     popup:Hide()
+    if F.UI and F.UI.W and F.UI.W.EscapeClose then F.UI.W.EscapeClose(popup) end
     popup:SetScript("OnUpdate", function(self)
         local down = type(IsMouseButtonDown) == "function" and IsMouseButtonDown("LeftButton")
         if down and not (self:IsMouseOver() or button:IsMouseOver()) then self:Hide() end

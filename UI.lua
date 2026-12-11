@@ -126,6 +126,23 @@ end
 
 -- The X that closes a window: an earthy red label (the same red as Profession Profit's Style.lua RUST).
 local CLOSE_RED = { 0.78, 0.38, 0.33 }
+-- A pop-up list that Escape closes (only the list: the window under it stays). It takes the keyboard while it is shown, lets every other key through and
+-- keeps Escape from also opening the game menu; frames in UISpecialFrames would close the window under them as well, and an unnamed frame cannot be in it.
+local function EscapeClose(popup)
+    if type(popup.EnableKeyboard) ~= "function" or type(popup.HookScript) ~= "function" then return end
+    popup:SetScript("OnKeyDown", function(self, key)
+        local propagate = type(self.SetPropagateKeyboardInput) == "function"
+        if key == "ESCAPE" then
+            if propagate then self:SetPropagateKeyboardInput(false) end
+            self:Hide()
+        elseif propagate then
+            self:SetPropagateKeyboardInput(true)
+        end
+    end)
+    popup:HookScript("OnShow", function(self) self:EnableKeyboard(true) end)
+    popup:HookScript("OnHide", function(self) self:EnableKeyboard(false) end)
+end
+
 local function CloseStyle(button)
     button.accent = CLOSE_RED
     PaintButton(button)
@@ -271,6 +288,7 @@ local function MakeDropdown(parent, width, Items, Pick, tip)
     popup:EnableMouse(true)
     Box(popup, { 0.04, 0.04, 0.05 }, { 0.45, 0.45, 0.5 })
     popup:Hide()
+    EscapeClose(popup)
     popup.entries = {}
     popup:SetScript("OnUpdate", function(self)
         local down = type(IsMouseButtonDown) == "function" and IsMouseButtonDown("LeftButton")
@@ -1714,7 +1732,7 @@ end
 
 -- The look's pieces for the Luck window (LuckUI.lua), as Profession Profit's U.W.
 U.NetText = NetText
-U.W = { Box = Box, Text = Text, SetText = SetText, MakeButton = MakeButton, Skin = Skin, Paint = PaintButton, CloseStyle = CloseStyle, MakeTab = MakeTab, PaintTab = PaintTab, BAGS_TAB = BAGS_TAB, BagsLabel = BagsLabel, Color = Color, ShowTip = ShowControlTip,
+U.W = { EscapeClose = EscapeClose, Box = Box, Text = Text, SetText = SetText, MakeButton = MakeButton, Skin = Skin, Paint = PaintButton, CloseStyle = CloseStyle, MakeTab = MakeTab, PaintTab = PaintTab, BAGS_TAB = BAGS_TAB, BagsLabel = BagsLabel, Color = Color, ShowTip = ShowControlTip,
     AddClear = AddClear, GOLD = GOLD, TEXT = TEXT, GREY = GREY, DIVIDER = DIVIDER, ROW = ROW, ROWALT = ROWALT, ROWHOVER = ROWHOVER, TAB_BAR = TAB_BAR,
     SIDE = SIDE, ROW_H = ROW_H, ROW_GAP = ROW_GAP, PAGE = PAGE, ICON = ICON, TAB_Y = TAB_Y, TAB_H = TAB_H, TAB_W = TAB_W, TAB_SHIFT = TAB_SHIFT,
     HANDLE_H = HANDLE_H, UNKNOWN_ICON = "Interface\\Icons\\INV_Misc_QuestionMark", ModeTabs = ModeTabs, MODE_W = MODE_W, GEAR_X = GEAR_X, GUIDE_X = GUIDE_X, MODE_X = MODE_X, ForwardClicks = ForwardClicks,

@@ -499,10 +499,20 @@ local function Build()
     frame:SetSize(WIDTH, FOOT_Y + 38)
     frame:SetFrameStrata("DIALOG")
     frame:SetClampedToScreen(true)
+    frame:SetMovable(true)
     frame:EnableMouse(true)
     frame:EnableMouseWheel(true)
     frame:Hide()
     W.Box(frame, S.Background().window, { 0.20, 0.20, 0.20 })
+    -- dragged by its top; the new place lasts until the window is hidden, the next one starts beside the mail window again
+    local handle = CreateFrame("Frame", nil, frame)
+    handle:SetPoint("TOPLEFT", 0, 0)
+    handle:SetPoint("TOPRIGHT", -34, 0)
+    handle:SetHeight(W.HANDLE_H)
+    handle:EnableMouse(true)
+    handle:RegisterForDrag("LeftButton")
+    handle:SetScript("OnDragStart", function() frame:StartMoving() end)
+    handle:SetScript("OnDragStop", function() frame:StopMovingOrSizing(); frame.moved = true end)
     local title = W.Text(frame, "GameFontNormal", GOLD)
     title:SetPoint("TOPLEFT", 10, -10)
     title:SetText("Writs to take")
@@ -510,6 +520,7 @@ local function Build()
     W.CloseStyle(close)
     close:SetPoint("TOPRIGHT", -8, -6)
     close:SetScript("OnClick", function() state.dismissed = true; frame:Hide(); U.Highlight() end)   -- (closed by hand: it stays closed for this visit)
+    if type(UISpecialFrames) == "table" then UISpecialFrames[#UISpecialFrames + 1] = "DeffarCraftsmansWritMailFrame" end
 
     -- the continent: two flat tabs under the title bar, the one in use gold
     frame.tabs = {}
@@ -577,7 +588,7 @@ local function Build()
         since = 0
         if state.waitShown or U.Waiting() then U.UpdateButton() end
     end)
-    frame:SetScript("OnHide", function() U.ResetList() end)
+    frame:SetScript("OnHide", function() frame.moved, frame.anchoredTo = nil, nil; if F.Mail.open then state.dismissed = true end; U.ResetList() end)   -- (hidden by Escape or the X with the mailbox open: it stays closed for this visit)
     -- the wheel turns the list's pages, up for the previous one
     frame:SetScript("OnMouseWheel", function(_, delta)
         state.page = state.page + (delta > 0 and -1 or 1)
@@ -596,7 +607,7 @@ end
 
 -- Beside the mail window, or beside the Open Mail window while that one is up (the game puts it where this list would sit).
 function U.Place()
-    if not frame or type(_G.MailFrame) ~= "table" then return end
+    if not frame or frame.moved or type(_G.MailFrame) ~= "table" then return end
     local open = _G.OpenMailFrame
     local anchor = (type(open) == "table" and open.IsShown and open:IsShown()) and open or _G.MailFrame
     if frame.anchoredTo == anchor then return end
@@ -640,7 +651,8 @@ end
 -- Shows the list when the mailbox is open, it has something to say and the human did not close it on this visit (called at MAIL_SHOW and after every read of
 -- the mailbox, which can bring the first writ).
 function U.Reveal()
-    if state.dismissed or not F.Mail.open or type(_G.MailFrame) ~= "table" then return end   -- (only with a mailbox open: reads also come when it is closed)
+    -- only with the mail window up: reads also come when it is closed, and a MAIL_SHOW can arrive without the window
+    if state.dismissed or not F.Mail.open or type(_G.MailFrame) ~= "table" or (_G.MailFrame.IsShown and not _G.MailFrame:IsShown()) then return end
     if frame and frame:IsShown() then return end
     if not U.Relevant() then return end
     U.Frame()
