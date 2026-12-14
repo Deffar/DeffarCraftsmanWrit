@@ -21,8 +21,8 @@ local addonName, F = ...
 local loadedAt = type(_G.GetTime) == "function" and _G.GetTime() or nil   -- (the start of this session: /dcw memory says the CPU as a share of the time since)
 
 local DEFAULTS = { version = 1, sort = "perrep", rank = 0, status = "available", pricedOnly = false, bothSides = false,
-    autoSearch = true, ahAddon = "auto", minimapHidden = false, crateStop = false, hoverTips = true, writOnly = false, showPouch = false, replanAfterMail = true,
-    routeMessages = true, openMapAtStart = true, useHearth = true, showWhatsNew = true }
+    autoSearch = true, ahAddon = "auto", minimapHidden = false, crateStop = false, crateSilver = true, hoverTips = true, writOnly = false, showPouch = false, replanAfterMail = true,
+    routeMessages = true, openMapAtStart = true, useHearth = true, useTeleports = true, showWhatsNew = true }
 
 local function CleanDB(saved)
     if type(saved) ~= "table" then saved = {} end
@@ -51,7 +51,7 @@ local function CleanDB(saved)
     for _, key in ipairs({ "crateCeiling", "crateBudget" }) do
         if not F.Integer(saved[key], 1, 2000000000) then saved[key] = nil end
     end
-    for _, key in ipairs({ "pricedOnly", "bothSides", "autoSearch", "minimapHidden", "crateStop", "hoverTips", "writOnly", "showPouch", "replanAfterMail", "routeMessages", "openMapAtStart", "useHearth", "showWhatsNew" }) do
+    for _, key in ipairs({ "pricedOnly", "bothSides", "autoSearch", "minimapHidden", "crateStop", "crateSilver", "hoverTips", "writOnly", "showPouch", "replanAfterMail", "routeMessages", "openMapAtStart", "useHearth", "useTeleports", "showWhatsNew" }) do
         if type(saved[key]) ~= "boolean" then saved[key] = DEFAULTS[key] end
     end
     local pickedContinent = false
@@ -164,6 +164,7 @@ local function Slash(message)
         F.Reputation.Dump()
     elseif word == "depth" then
         F.Depth.Dump()
+        F.Print(F.Reader.Status())
     elseif word == "diplomat" then
         local rank, source = F.Reputation.Diplomat()
         if rest == "" then
@@ -200,6 +201,8 @@ local function Slash(message)
         F.CratesUI.Toggle()
     elseif word == "leg" then
         F.RouteUI.DumpLeg()
+    elseif word == "teleport" then
+        F.Teleport.Dump()
     elseif word == "hearth" then
         F.Hearth.Dump()
     elseif word == "flight" then
@@ -291,6 +294,8 @@ events:SetScript("OnEvent", function(self, event, arg1, arg2)
         Listen(self, "PLAYER_CONTROL_GAINED")
         Listen(self, "UPDATE_FACTION")
         Listen(self, "COMMODITY_SEARCH_RESULTS_UPDATED")   -- the listings of a crate or a material (Core\Depth.lua): the price follows a purchase at once
+        Listen(self, "AUCTION_HOUSE_THROTTLED_MESSAGE_SENT")     -- any request to the auction house: Core\Reader.lua waits after it
+        Listen(self, "AUCTION_HOUSE_THROTTLED_MESSAGE_QUEUED")
         Listen(self, "CURRENCY_DISPLAY_UPDATE")   -- the Merchant's Favor counter on the right of the faction's line (a hand-in changes it)
         for _, name in ipairs({ "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED", "UPDATE_PENDING_MAIL" }) do
             Listen(self, name)   -- the mailbox contents, saved while it is open (Core\Mail.lua, FOR-0242): a bought writ waiting in the mail is held
@@ -312,10 +317,16 @@ events:SetScript("OnEvent", function(self, event, arg1, arg2)
         F.RouteUI.RestoreSoon()
         F.Guide.Schedule()   -- (the guide comes up once after the first start of a version that has it as its news)
     elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
-        F.Depth.Capture(arg1)
+        local kept = F.Depth.Capture(arg1, F.Reader.Mine(arg1))
+        F.Reader.OnListing(arg1, kept)
+        F.BuyFill.OnListing(arg1)
+    elseif event == "AUCTION_HOUSE_THROTTLED_MESSAGE_SENT" or event == "AUCTION_HOUSE_THROTTLED_MESSAGE_QUEUED" then
+        F.Reader.OnSent()
     elseif event == "PLAYER_MONEY" then
         F.Bought.OnMoney()
     elseif event == "AUCTION_HOUSE_SHOW" then
+        F.BuyFill.Reset()
+        F.Reader.OnAuctionHouse()
         F.Bought.Snapshot()
         F.Bought.HookBids()
         F.Depth.Hook()

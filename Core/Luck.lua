@@ -362,3 +362,18 @@ function L.Start()
     L.rebase = nil
     byQuest = nil
 end
+
+-- For Deffar Restock: the copper the Coin Pouch of the writ `docID` has given back on average (the middle of its rank's range before any pouch of
+-- the rank was opened), or nil when the writ is unknown. Read only.
+_G.DeffarCraftsmansWritAPI = {
+    PouchBack = function(docID)
+        for _, writ in ipairs(F.WRITS or {}) do
+            if writ.doc == docID then
+                local rank = F.Calc.RankOf(writ.rep)
+                local entry = rank and L.PouchAverages()[rank] or nil
+                return entry and entry.average or nil
+            end
+        end
+        return nil
+    end,
+}

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.6
+
+- Route: druids and mages get a teleport step when the spell saves time (Teleport: Moonglade, the mage city teleports), and mages a step to buy runes when they are short; a Settings switch turns it off
+- Route: ends by itself after the last hand-in and shows a summary of the run
+- Route: finds the way into Moonglade through Timbermaw Hold
+- Route: is no longer planned again while you take things from the mailbox
+- Arrow: shows the Hearthstone or teleport icon on a step you cast
+- Crates: the listings of the rows in view are read by themselves while the auction house is open, so Buy fills in without opening each item
+- Crates: while the window is open the number to buy is filled into Auctionator's buy window (you still press Buy), and what you pay comes off the Budget
+- Crates: "Include silver reward" check box for Per coin
+- Crates: Pending Favor also shows what your unfilled crates would add, and no longer overlaps the Favor counter
+- Crates: Max crates 0 means no limit
+- Writs to take (mailbox): no longer moves when you open a mail
+- Hearthstone and Astral Recall: cooldown times no longer show about 49 days
+
 ## 0.1.5
 
 - Writs to take (mailbox): no longer comes back after the mailbox is closed

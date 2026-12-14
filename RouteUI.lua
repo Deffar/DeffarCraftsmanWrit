@@ -61,7 +61,11 @@ local function Save()
         end
         if stop.hearth then   -- (a Hearthstone step: where it lands and what is used)
             list.hearth = { map = stop.map, x = stop.x, y = stop.y, zone = stop.zone, continent = stop.continent, town = stop.town, source = stop.source,
-                sourceId = stop.sourceId, sourceName = stop.sourceName, done = stop.homeDone == true, low = stop.homeLow }
+                sourceId = stop.sourceId, sourceName = stop.sourceName, done = stop.homeDone == true, low = stop.homeLow, teleport = stop.teleport == true, rune = stop.rune == true }
+        end
+        if stop.vendor then   -- (a step that buys the runes of a teleport: where, and how many the bags are to hold after it)
+            list.vendor = { map = stop.map, x = stop.x, y = stop.y, zone = stop.zone, town = stop.town, continent = stop.continent,
+                id = stop.buy.id, name = stop.buy.name, qty = stop.buy.qty, total = stop.buy.total, bought = stop.bought == true }
         end
         for _, writ in ipairs(stop.writs) do list[#list + 1] = writ.quest end
         quests[index] = list
@@ -212,9 +216,9 @@ end
 
 -- The pseudo writ the secure button takes for a Hearthstone step: { hearth = { kind, id, name, left } }.
 function U.HomeWrit(stop)
-    local left = F.Hearth.LeftOf(stop.source)
+    local left = stop.teleport and 0 or F.Hearth.LeftOf(stop.source)   -- (a teleport spell has no cooldown)
     if left == nil then return nil end
-    return { hearth = { kind = stop.source, id = stop.sourceId, name = stop.sourceName or "Hearthstone", left = left } }
+    return { hearth = { kind = stop.source, id = stop.sourceId, name = stop.sourceName or "Hearthstone", left = left, teleport = stop.teleport == true } }
 end
 
 -- Whether the quest is one of the locked route's writs and the route is not finished.
@@ -362,10 +366,20 @@ function U.Plan()
         if box.side == nil or side == nil or box.side == side then boxes[#boxes + 1] = box end
     end
     env.mailboxes, env.free = boxes, F.MailPlan.FreeSlots()
+    if not (F.db and F.db.useTeleports == false) then env.teleport = F.Teleport.Env() end   -- (a teleport spell the character knows: Route.Teleports puts it in where it saves time)
     if not (F.db and F.db.useHearth == false) then env.hearth = F.Hearth.Env() end   -- (the way home: where the bind is and what the character can use; Route.Hearths puts it in where it saves time)
+    local clock = type(_G.debugprofilestop) == "function" and _G.debugprofilestop or nil
+    local began = clock and clock() or nil
     local cands = F.Route.Candidates(F.WRITS or {}, ctx)
-    local plan = F.Route.Hearths(F.Route.Trips(cands, gain, env), env)
+    local plan = F.Route.Teleports(F.Route.Hearths(F.Route.Trips(cands, gain, env), env), env)
     plan.missing = cands.missing   -- (the writs left out for lack of goods: the Missing window lists them)
+    -- a plan that takes long is said once in a while, so a slow character can be told from the figure
+    local took = began and (clock() - began) / 1000 or nil
+    local now = type(_G.GetTime) == "function" and _G.GetTime() or 0
+    if took and took > 1 and now - (state.slowSaid or -60) >= 30 then
+        state.slowSaid = now
+        F.Print(string.format("route: planning took %.1f s (%d writs, %d steps).", took, #cands, #plan.steps))
+    end
     return plan
 end
 
@@ -388,7 +402,7 @@ local function StockKey()
 end
 
 local function Signature()
-    local parts = { tostring(F.MailPlan.FreeSlots()), tostring(F.UI.MySide()), F.Hearth.Signature(), tostring(F.db and F.db.useHearth) }
+    local parts = { tostring(F.MailPlan.FreeSlots()), tostring(F.UI.MySide()), F.Hearth.Signature(), tostring(F.db and F.db.useHearth), F.Teleport.Signature(), tostring(F.db and F.db.useTeleports) }
     local player = F.Route.PlayerPoint()
     parts[#parts + 1] = player and tostring(player.map) or "-"
     local ready = {}
@@ -443,8 +457,26 @@ end
 -- player is on the way home or there, wherever the inn is placed. Not left to the position alone: the arrival spot of the Hearthstone and of Astral Recall
 -- is the inn, but the inn's place comes from a map list and the player may stand a little off it.
 local USED_JUMP = 30
+local TELEPORT_JUMP_PERCENT = 4   -- (the same on the map percentages)
+local TELEPORT_JUMP = 400   -- yards the player moves between two looks (a second apart) for a cast to be told from walking, running or a mount
 local function HomeUsed(stop)
     if stop.homeDone then return true end
+    if stop.teleport then   -- a teleport spell has no cooldown to watch: it was cast when the player is in its zone after being elsewhere, or jumped there
+        local player = F.Route.PlayerPoint()
+        if not player then return false end   -- (a loading screen: the last place seen is kept)
+        local now = { point = player, world = F.Route.WorldOf(player) }
+        local before = stop.seenAt
+        stop.seenAt = now
+        if not (before and player.map == stop.map) then return false end
+        local moved
+        if before.world and now.world then   -- (yards where the client gives the world position)
+            moved = before.world.c ~= now.world.c or math.sqrt((before.world.x - now.world.x) ^ 2 + (before.world.y - now.world.y) ^ 2) > TELEPORT_JUMP
+        else   -- (else the map percentages: another map, or a long way on this one)
+            moved = before.point.map ~= player.map or math.sqrt((before.point.x - player.x) ^ 2 + (before.point.y - player.y) ^ 2) > TELEPORT_JUMP_PERCENT
+        end
+        if moved then stop.homeDone, stop.homeDirty = true, true; return true end
+        return false
+    end
     local left = F.Hearth.LeftOf(stop.source)
     if left == nil then return false end
     if stop.homeLow ~= nil and left > stop.homeLow + USED_JUMP then return true end
@@ -460,15 +492,24 @@ U.HomeUsed = HomeUsed
 -- when they are all accepted and only the hand-in is left.
 function U.StopIcon(stop)
     if stop.mailbox then return "mailbox" end
-    if stop.hearth then return nil end
+    if stop.hearth or stop.vendor then return nil end
     for _, writ in ipairs(stop.writs or {}) do
         if F.Reputation.Done(writ.quest) ~= true and F.Reputation.OnQuest(writ.quest) ~= true then return "accept" end
     end
     return "turnin"
 end
 
-local function StopDone(stop)
+-- `reached` is false while an earlier step is still to do: the runes in the bags then are the ones the earlier casts use, so a rune step does not count
+-- them yet.
+local function StopDone(stop, reached)
     if stop.hearth then return stop.homeDone == true end
+    if stop.vendor then   -- the runes are in the bags (once seen there the step stays done: the next cast uses them up)
+        if stop.bought then return true end
+        if reached == false then return false end
+        local count = F.OwnedKnown(stop.buy.id)
+        if count ~= nil and count >= (stop.buy.total or 0) then stop.bought, stop.homeDirty = true, true; return true end   -- (homeDirty: saved at once)
+        return false
+    end
     if stop.mailbox then   -- accepting a quest does not supply its goods: every required item must be carried until hand-in
         local needed = {}
         for _, writ in ipairs(stop.fetch or {}) do
@@ -489,6 +530,7 @@ local function StopDone(stop)
     end
     return true
 end
+U.StopDone = StopDone
 
 -- The route to show and how far it is: before Start the route is planned again every time (it follows the bags and the player's place), after
 -- Start it is the locked one. Returns the plan, whether it is started, the done flags by step, how many are done and the current step.
@@ -500,11 +542,11 @@ local function Progress()
         local dirty = false
         for index, step in ipairs(plan.steps) do
             if step.stop.hearth and index == state.current and not step.stop.homeDone then
-                if AtInn(step.stop) or HomeUsed(step.stop) then step.stop.homeDone, dirty = true, true end
+                if (not step.stop.teleport and AtInn(step.stop)) or HomeUsed(step.stop) then step.stop.homeDone, dirty = true, true end
             end
-            if step.stop.homeDirty then step.stop.homeDirty, dirty = nil, true end
             -- a finished route stays finished until Stop (a quest flag that is cleared, by an abandoned and reset quest, must not bring the old steps back)
-            done[index] = state.finished == true or StopDone(step.stop)
+            done[index] = state.finished == true or StopDone(step.stop, current == nil)
+            if step.stop.homeDirty then step.stop.homeDirty, dirty = nil, true end
             if done[index] then doneCount = doneCount + 1 elseif not current then current = index end
         end
         -- a Hearthstone step the player went past (a step after it is done) is done too: walking on is allowed
@@ -555,9 +597,11 @@ local function BaseLeg(stop)
     local leg = { key = stop.key, target = { map = stop.map, x = stop.x, y = stop.y, name = stop.npc, zone = stop.zone, icon = U.StopIcon(stop),
         same = player ~= nil and player.map == stop.map or ZoneIs(stop.zone) } }
     if stop.mailbox then leg.target.wait = "Open the mailbox: Select, then Take" end
+    if stop.vendor then leg.target.wait = stop.npc .. " from the vendor" end
     if stop.hearth then   -- no way to walk: the arrow says to use it, with the cooldown while it runs
-        local left = F.Hearth.LeftOf(stop.source)
+        local left = stop.teleport and 0 or F.Hearth.LeftOf(stop.source)
         leg.target.name = (stop.sourceName or "Hearthstone") .. " to " .. tostring(stop.town or stop.zone)
+        leg.target.icon = F.Hearth.Icon(stop.source, stop.sourceId)
         if left == nil then leg.target.text = "Hearth cooldown unavailable"
         else leg.target.text = left > 0 and ((stop.sourceName or "Hearthstone") .. " ready in " .. F.Hearth.Clock(left)) or ("Use " .. (stop.sourceName or "Hearthstone") .. ": 10 s cast") end
         return leg
@@ -876,6 +920,54 @@ function U.Summary(plan, done)
     return { rep = rep, handed = now.n - (base.n or 0), spent = now.s - (base.s or 0), back = now.g - (base.g or 0), opened = now.o - (base.o or 0) }
 end
 
+-- The run that ended by itself (its last writ handed in), kept for the summary until the next Start: { rep, handed, spent, back, opened, seconds, steps }.
+-- Saved with the character, so the summary is still there after a /reload; every figure is checked when read.
+function U.LastRun()
+    if state.lastRun then return state.lastRun end
+    local char = F.Luck and F.Luck.Char and F.Luck.Char() or nil
+    local saved = char and char.lastRun
+    if type(saved) ~= "table" then return nil end
+    local run = {}
+    for _, key in ipairs({ "rep", "handed", "spent", "back", "opened", "steps" }) do
+        if not F.Number(saved[key]) then return nil end
+        run[key] = saved[key]
+    end
+    run.seconds = F.Number(saved.seconds) and saved.seconds or nil
+    state.lastRun = run
+    return run
+end
+
+local function ForgetLastRun()
+    state.lastRun = nil
+    local char = F.Luck and F.Luck.Char and F.Luck.Char() or nil
+    if char then char.lastRun = nil end
+end
+
+-- The last writ of the route was handed in: the route ends by itself (the pin and the arrow go, the next plan is made) and the summary of the run stays in
+-- the window and is said in chat. The Route window opens to show it when it is not in combat.
+function U.Finish(plan, done)
+    state.ending = true
+    local run = U.Summary(plan, done)
+    local finishedAt = state.finishedAt or U.Now()
+    run.seconds = state.startedAt and math.max(0, finishedAt - state.startedAt) or nil
+    run.steps = #plan.steps
+    state.lastRun = run
+    local char = F.Luck and F.Luck.Char and F.Luck.Char() or nil
+    if char then char.lastRun = { rep = run.rep, handed = run.handed, spent = run.spent, back = run.back, opened = run.opened, seconds = run.seconds, steps = run.steps } end
+    U.Stop()
+    state.ending = nil
+    local function Money(copper) return copper > 0 and F.Money(math.floor(copper + 0.5)) or "0" end
+    Chat(string.format("route finished: +%d reputation, %d hand-ins, spent %s, Coin Pouches returned %s%s.", run.rep, run.handed, Money(run.spent), Money(run.back),
+        run.seconds and (", " .. U.Duration(run.seconds)) or ""))
+    if not InCombat() and not state.restoring then   -- (a route found finished at login ends quietly: the window is not opened by a /reload)
+        U.Frame()
+        if frame and not frame:IsShown() then
+            local main = F.UI.Frame and F.UI.Frame()
+            U.OpenFrom(main and main:IsShown() and main or nil)
+        end
+    end
+end
+
 ---------------------------------------------------------------------------
 -- Drawing
 ---------------------------------------------------------------------------
@@ -918,6 +1010,7 @@ function U.Refresh()
     end
     if frame then frame.calc:Hide() end
     local plan, _, done, doneCount, current = Progress()
+    if started and state.finished == true and not state.ending then U.Finish(plan, done); return end
     state.plan = plan
     state.done = done
     if not shown then Follow(plan, current); return end
@@ -970,11 +1063,11 @@ function U.Refresh()
             W.SetText(line.coord, where, GREY)
         else
             W.SetText(line.zone, stop.zone or "?", index == current and GOLD or TEXT)
-            W.SetText(line.npc, S.Icon(U.StopIcon(stop), 12) .. ((stop.mailbox or stop.hearth) and S.Paint(S.ORANGECODE, npc) or S.Paint(S.NPCCODE, npc)), TEXT)
+            W.SetText(line.npc, S.Icon(U.StopIcon(stop), 12) .. ((stop.mailbox or stop.hearth or stop.vendor) and S.Paint(S.ORANGECODE, npc) or S.Paint(S.NPCCODE, npc)), TEXT)
             W.SetText(line.coord, where, GREY)
         end
         line.rep:SetWidth(REP_W)
-        W.SetText(line.rep, (stop.mailbox or stop.hearth) and "" or ("+" .. step.points), GREEN)
+        W.SetText(line.rep, (stop.mailbox or stop.hearth or stop.vendor) and "" or ("+" .. step.points), GREEN)
         Strike(line, done[index] == true, { { line.zone, ZONE_W }, { line.npc, NPC_W }, { line.coord, COORD_W } })
     end
     if stops == 0 then
@@ -1056,6 +1149,7 @@ function U.Refresh()
     if started and stops > 0 then
         y = y + 8
         local sum = U.Summary(plan, done)
+        box.caption:SetText("Summary")
         local function Money(copper) return copper > 0 and F.Money(math.floor(copper + 0.5)) or S.Grey("-") end
         local rows = {
             { "Reputation", S.Paint(S.GREEN, "+" .. sum.rep) },
@@ -1071,6 +1165,28 @@ function U.Refresh()
             box.values[index]:SetText(row[2])
         end
         U.TickSummary(plan, done, current)
+        box:ClearAllPoints()
+        box:SetPoint("TOPLEFT", frame, "TOPLEFT", SIDE, -y)
+        box:Show()
+        y = y + BOX_PAD * 2 + BOX_ROWS * LINE_H
+    elseif not started and U.LastRun() then   -- the run that ended by itself: its summary stays until the next Start
+        local run = U.LastRun()
+        y = y + 8
+        local function Money(copper) return copper > 0 and F.Money(math.floor(copper + 0.5)) or S.Grey("-") end
+        box.caption:SetText("Last route")
+        local rows = {
+            { "Reputation", S.Paint(S.GREEN, "+" .. run.rep) },
+            { "Hand-ins", tostring(run.handed) },
+            { "Spent", Money(run.spent) },
+            { "Coin Pouches returned (" .. run.opened .. " opened)", Money(run.back) },
+            { "Net", S.Signed(run.back - run.spent) },
+            { "Route time", run.seconds and U.Duration(run.seconds) or S.Grey("-") },
+            { "Steps", tostring(run.steps) },
+        }
+        for index, row in ipairs(rows) do
+            W.SetText(box.labels[index], row[1], GREY)
+            box.values[index]:SetText(row[2])
+        end
         box:ClearAllPoints()
         box:SetPoint("TOPLEFT", frame, "TOPLEFT", SIDE, -y)
         box:Show()
@@ -1098,6 +1214,8 @@ end
 local pending = false
 function U.RefreshSoon()
     if pending or not (state.started or U.IsShown()) then return end
+    -- a route not yet started is planned from scratch with every item taken at a mailbox (the stock changes): once, when the mailbox is closed
+    if not state.started and F.Mail and F.Mail.open then state.afterMail = true; return end
     pending = true
     local function Run() pending = false; U.Refresh() end
     if type(C_Timer) == "table" and type(C_Timer.After) == "function" then C_Timer.After(0.3, Run) else Run() end
@@ -1124,7 +1242,7 @@ end
 local function StepKey(step)
     local list = {}
     for _, writ in ipairs(step.stop.mailbox and (step.stop.fetch or {}) or step.stop.writs) do list[#list + 1] = writ.quest end
-    return (step.stop.mailbox and "M" or step.stop.hearth and "H" or "S") .. ":" .. table.concat(list, ",")
+    return (step.stop.mailbox and "M" or step.stop.hearth and "H" or step.stop.vendor and "V" or "S") .. ":" .. table.concat(list, ",")
 end
 
 -- The steps of the started route that are still to do are planned again: from where the player stands, with the bags and the mailbox as they are now (the
@@ -1162,6 +1280,10 @@ end
 -- The mail window was closed: the steps still to do are planned again when the mailbox changed what the writs and the bags hold (the switch "Update the
 -- route after the mail" of the Settings window), a moment later so that what was taken has reached the bags.
 function U.OnMailClosed()
+    if state.afterMail then   -- (the window waited for the mailbox: it is drawn once now, a moment later so that what was taken has reached the bags)
+        state.afterMail = nil
+        if type(_G.C_Timer) == "table" and type(_G.C_Timer.After) == "function" then _G.C_Timer.After(0.6, U.RefreshSoon) else U.RefreshSoon() end
+    end
     if F.db and F.db.replanAfterMail == false then return end
     if not (state.started == true and state.route and state.finished ~= true) then return end
     local function Run()
@@ -1196,6 +1318,7 @@ function U.StartStop()
     state.route, state.started, state.pinned, state.openMap, state.base, state.finished = plan, true, nil, not (F.db and F.db.openMapAtStart == false), LuckTotal(), nil
     state.startedAt, state.finishedAt, state.eta = U.Now(), nil, nil
     state.planKey = MaterialKey()
+    ForgetLastRun()
     Save()
     U.Refresh()
     if F.MissingUI.Count(U.Missing()) > 0 then F.MissingUI.Show() end   -- (a writ carried without its goods is not in this route: say so and offer to buy)
@@ -1233,15 +1356,35 @@ function U.Restore()
             stop = nil
         end
         local home = type(list) == "table" and list.hearth
+        local function TeleportEntry(id)
+            for _, entry in ipairs(F.TELEPORTS or {}) do if entry.id == id then return entry end end
+        end
+        local vendor = type(list) == "table" and list.vendor
+        if vendor ~= nil then   -- a step that buys the runes of a teleport
+            local rune = F.TELEPORT_RUNE
+            if type(vendor) ~= "table" or not F.Number(vendor.map) or not F.Number(vendor.x) or not F.Number(vendor.y) or not rune or vendor.id ~= rune.id
+                or not F.Integer(vendor.qty, 1, 1000) or not F.Integer(vendor.total, 1, 1000) then
+                F.Print("saved route has an invalid purchase step: route not resumed; Start makes a new route.")
+                return false
+            end
+            stop = { key = "vendor:" .. #steps + 1 .. ":" .. rune.id, vendor = true, npc = "Buy " .. vendor.qty .. " " .. rune.name,
+                buy = { id = rune.id, name = rune.name, qty = vendor.qty, total = vendor.total },
+                town = F.String(vendor.town) and vendor.town or nil, zone = F.String(vendor.zone) and vendor.zone or nil, continent = F.String(vendor.continent) and vendor.continent or nil,
+                map = vendor.map, x = vendor.x, y = vendor.y, writs = {}, bought = vendor.bought == true }
+            steps[#steps + 1] = { stop = stop, points = 0, crossing = previous and stop.continent and previous ~= stop.continent and stop.continent or nil }
+            previous = stop.continent or previous
+            stop = nil
+        end
+        local entry = type(home) == "table" and home.teleport == true and TeleportEntry(home.sourceId) or nil
         if home ~= nil and (type(home) ~= "table" or not F.Number(home.map) or not F.Number(home.x) or not F.Number(home.y)
-            or not ((home.source == "item" and home.sourceId == F.Hearth.ITEM) or (home.source == "spell" and home.sourceId == F.Hearth.SPELL))
+            or not (entry or (home.source == "item" and home.sourceId == F.Hearth.ITEM) or (home.source == "spell" and home.sourceId == F.Hearth.SPELL))
             or not F.String(home.sourceName) or home.sourceName == "") then
             F.Print("saved route has an invalid trip home: route not resumed; Start makes a new route.")
             return false
         end
         if type(home) == "table" and F.Number(home.map) and F.Number(home.x) and F.Number(home.y) and (home.source == "item" or home.source == "spell") then   -- a Hearthstone step
-            local actionName = F.Hearth.NameOf(home.source)
-            stop = { key = "hearth:" .. #steps + 1 .. ":" .. home.map .. ":" .. home.x .. ":" .. home.y, hearth = true, npc = actionName,
+            local actionName = entry and home.sourceName or F.Hearth.NameOf(home.source)
+            stop = { key = "hearth:" .. #steps + 1 .. ":" .. home.map .. ":" .. home.x .. ":" .. home.y, hearth = true, npc = actionName, teleport = entry and true or nil, rune = entry and entry.rune == true or nil,
                 source = home.source, sourceId = home.sourceId, sourceName = actionName,
                 town = F.String(home.town) and home.town or nil, zone = F.String(home.zone) and home.zone or nil, continent = F.String(home.continent) and home.continent or nil,
                 map = home.map, x = home.x, y = home.y, writs = {}, homeDone = home.done == true,
@@ -1273,7 +1416,10 @@ function U.Restore()
     state.eta = nil
     state.planKey = MaterialKey()
     U.Frame()
+    state.restoring = true
     U.Refresh()
+    state.restoring = nil
+    if not state.started then return true end   -- (it was finished and has ended: nothing is resumed)
     Chat("route resumed (" .. #steps .. " step(s)). Stop ends it.")
     return true
 end
@@ -1387,6 +1533,7 @@ local function Build()
     local caption = W.Text(box, nil, GOLD)
     caption:SetPoint("TOPLEFT", box, "TOPLEFT", BOX_PAD, -BOX_PAD)
     caption:SetText("Summary")
+    box.caption = caption
     box.labels, box.values = {}, {}
     for index = 1, BOX_ROWS - 1 do
         local row = -(BOX_PAD + index * LINE_H)

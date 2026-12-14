@@ -294,6 +294,7 @@ local SETTINGS = {
     replanAfterMail = { default = true },
     openMapAtStart = { default = true },
     useHearth = { default = true },
+    useTeleports = { default = true },
     routeMessages = { default = true },
     showWhatsNew = { default = true },
 }
@@ -417,6 +418,10 @@ local function Build()
     Switch(section, "openMapAtStart", "Open the map at Start", "Opens the world map once when the route begins.")
     Switch(section, "useHearth", "Use the Hearthstone", "Adds a trip-home step (Hearthstone or Astral Recall) when it saves time.", function()
         if F.RouteUI and F.RouteUI.state then F.RouteUI.state.cache = nil end   -- (the route shown is made again without or with the trip home)
+        if F.RouteUI and F.RouteUI.RefreshSoon then F.RouteUI.RefreshSoon() end
+    end)
+    Switch(section, "useTeleports", "Use teleport spells", "Adds a cast step (a druid's Teleport: Moonglade, a mage's city teleports) when it saves time.", function()
+        if F.RouteUI and F.RouteUI.state then F.RouteUI.state.cache = nil end
         if F.RouteUI and F.RouteUI.RefreshSoon then F.RouteUI.RefreshSoon() end
     end)
     section = LaySection(route, "Mailbox", CW)

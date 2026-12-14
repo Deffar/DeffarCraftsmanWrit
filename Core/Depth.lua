@@ -92,9 +92,9 @@ end
 -- before it fills it) keeps the old ladder for a moment; when it is still empty after D.EMPTY_WAIT seconds the item is sold out and the ladder goes
 -- (so no price stays "live" for listings that are gone). Returns true when a ladder was kept.
 D.seen, D.seenWanted, D.lastWhy = 0, 0, nil   -- how many answers the game gave, how many were about a crate or a material, why the last one kept nothing
-function D.Capture(id)
+function D.Capture(id, quiet)   -- quiet: Core\Reader.lua asked, so no price addon is about to write a price to look for again
     D.seen = D.seen + 1
-    D.Watch()
+    if not quiet then D.Watch() end
     if not (F.Integer(id, 1, 2147483647) and D.Wanted(id)) then return false end
     D.seenWanted = D.seenWanted + 1
     local levels, why = D.Read(id)
@@ -157,6 +157,19 @@ function D.Consume(id, quantity)
     if #levels == 0 then D.ladders[id] = nil end
 end
 
+-- What the cheapest `quantity` units on an item's ladder cost, or nil when the ladder is unknown or holds fewer.
+function D.Cost(id, quantity)
+    local ladder = D.ladders[id]
+    if not ladder then return nil end
+    local left, cost = quantity, 0
+    for _, level in ipairs(ladder.levels) do
+        local units = math.min(left, level.quantity)
+        cost, left = cost + units * level.price, left - units
+        if left == 0 then return cost end
+    end
+    return nil
+end
+
 -- ConfirmCommoditiesPurchase(itemID, quantity): a purchase was asked for. It is only a request: the units leave the ladder when the game announces the
 -- purchase (AUCTION_HOUSE_SHOW_COMMODITY_WON_NOTIFICATION, D.OnWon) and its own fresh listings have not come within D.WAIT seconds (D.Capture then
 -- replaces the ladder instead). A request that is never announced is forgotten after D.GIVE_UP seconds and changes nothing. Several requests for one
@@ -165,8 +178,9 @@ function D.OnConfirm(id, quantity)
     if not (F.Integer(id, 1, 2147483647) and D.Wanted(id) and F.Integer(quantity, 1, 2147483647)) then return end
     local list = D.pending[id]
     if not list then list = {}; D.pending[id] = list end
-    local mine = { quantity = quantity, time = Now(), won = false }
+    local mine = { quantity = quantity, time = Now(), won = false, cost = D.Cost(id, quantity) }
     list[#list + 1] = mine
+    if F.BuyFill then F.BuyFill.OnConfirm(id) end
     After(D.GIVE_UP, function()
         local now = D.pending[id]
         if not now or mine.won then return end
@@ -186,6 +200,7 @@ function D.OnWon(item, quantity)
             for _, mine in ipairs(list) do
                 if not mine.won and mine.quantity == quantity then
                     mine.won = true
+                    if F.BuyFill then F.BuyFill.OnWon(id, quantity, mine.cost) end
                     After(D.WAIT, function()
                         local now = D.pending[id]
                         if not now then return end   -- (the game's own listings came: nothing to take off by hand)

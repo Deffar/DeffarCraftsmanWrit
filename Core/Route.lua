@@ -627,6 +627,188 @@ function Ro.Hearths(plan, env)
     return plan
 end
 
+---------------------------------------------------------------------------
+-- Teleport spells (Teleport.lua): a druid's Teleport: Moonglade, a mage's city teleports
+---------------------------------------------------------------------------
+
+Ro.TELEPORT_MIN = 90   -- the seconds a teleport must save to be worth a step (as Ro.HEARTH_MIN)
+
+-- The step for a teleport spell: a trip home's step (`hearth`) that lands where the spell does (the planner and the window treat it as one) and `teleport`.
+function Ro.TeleportStop(source, index, saving)
+    local dest = source.dest
+    return { key = "teleport:" .. index .. ":" .. source.id, hearth = true, teleport = true, npc = source.name, source = "spell", sourceId = source.id,
+        sourceName = source.name, town = dest.town, zone = dest.zone, continent = dest.continent, map = dest.map, x = dest.x, y = dest.y, writs = {}, saves = saving,
+        rune = source.rune == true }
+end
+
+-- The step that buys the runes: at a vendor of Data\Teleports.lua, no writs.
+function Ro.VendorStop(vendor, item, qty, index)
+    return { key = "vendor:" .. index .. ":" .. item.id, vendor = true, npc = "Buy " .. qty .. " " .. item.name, buy = { id = item.id, name = item.name, qty = qty },
+        town = vendor.town, zone = vendor.zone, continent = vendor.continent, map = vendor.map, x = vendor.x, y = vendor.y, writs = {} }
+end
+
+local function Spot(stop) return { map = stop.map, x = stop.x, y = stop.y } end
+
+-- The seconds a list of steps takes from `env.player`: the legs (an unknown leg counts 0), a cast for each teleport or trip home, Ro.STOP_SECONDS a stop.
+local function StepsSeconds(steps, env)
+    local at, total = env.player, 0
+    for _, step in ipairs(steps) do
+        local stop = step.stop
+        if stop.hearth then
+            total, at = total + (stop.teleport and F.Teleport and F.Teleport.CAST or 10), Spot(stop)
+        else
+            local yards = at and env.travel(at, stop)
+            total, at = total + (yards and yards / env.speed or 0) + Ro.STOP_SECONDS, stop
+        end
+    end
+    return total
+end
+
+-- One pass over `steps` that puts a teleport before each stop it saves at least Ro.TELEPORT_MIN seconds on (the best of the spells), as many as `runes` allow
+-- (a spell that uses a rune uses one each). Returns the new list and the runes used. Teleports already in the list are not looked at again.
+local function TeleportPass(steps, env, tele, runes)
+    local out, at, before, used = {}, env.player, false, 0
+    local cast = tele.cast or 10
+    local budget = runes   -- the runes there are to cast with: the bags', and what a purchase step in the list adds once it is reached
+    for _, step in ipairs(steps) do
+        local stop = step.stop
+        if stop.hearth or stop.vendor then
+            if stop.vendor then
+                stop.buy.before = used   -- (the casts before this step use the runes of the bags)
+                budget = budget + (stop.buy.qty or 0)
+            end
+            at, before = Spot(stop), stop.hearth == true
+            out[#out + 1] = step
+        else
+            local direct = at and env.travel(at, stop)
+            direct = direct and direct / env.speed or nil
+            local best
+            if direct and not before then
+                for _, source in ipairs(tele.sources) do
+                    if not source.rune or used < budget then
+                        local via = env.travel(Spot(source.dest), stop)
+                        local saving = via and direct - (cast + via / env.speed) or nil
+                        if saving and saving >= Ro.TELEPORT_MIN and (not best or saving > best.saving) then best = { source = source, saving = saving } end
+                    end
+                end
+            end
+            if best then
+                out[#out + 1] = { points = 0, stop = Ro.TeleportStop(best.source, #out + 1, best.saving) }
+                if best.source.rune then used = used + 1 end
+                at = Spot(best.source.dest)
+            end
+            out[#out + 1] = step
+            at, before = stop, false
+        end
+    end
+    return out, used
+end
+
+-- Puts teleport steps into `plan` (Ro.Trips, after Ro.Hearths) where casting is quicker than the way from the step before. `env.teleport` = Teleport.Env(): { sources,
+-- runes (the casts the bags cover), buy (a mage who needs runes), cast }. A mage with too few runes gets a step that buys the missing ones at the nearest vendor
+-- (after the first mailbox step when the route has one, else first) when the route, with the buying and the trip, is quicker than the one the bags allow.
+function Ro.Teleports(plan, env)
+    local tele = env and env.teleport
+    plan.teleportNotes = {}
+    local notes = plan.teleportNotes
+    if not (tele and F.Table(tele.sources) and #tele.sources > 0 and env.travel and F.Number(env.speed) and env.speed > 0) then
+        notes[1] = "no teleport was weighed: " .. (not (env and env.teleport) and "no teleport spell is known" or "the planner was not given what it needs")
+        return plan
+    end
+    local base = plan.steps
+    local owned = tele.runes or 0
+    local steps, used = TeleportPass(base, env, tele, owned)
+    notes[#notes + 1] = string.format("%d teleport spell(s) known, runes for %s", #tele.sources, owned == math.huge and "any number" or tostring(owned))
+    if tele.buy and owned ~= math.huge and F.Teleport then
+        local wanted, wantedUsed = TeleportPass(base, env, tele, math.huge)
+        if wantedUsed > used then
+            -- the vendor goes after the first mailbox step, else first; the teleports are planned again from there
+            local at, position = env.player, 1
+            for index, step in ipairs(base) do
+                if step.stop.mailbox then position, at = index + 1, Spot(step.stop); break end
+            end
+            local vendor = F.Teleport.Vendor(at, env.travel)
+            local item = F.TELEPORT_RUNE
+            if vendor and item then
+                local with = {}
+                for index, step in ipairs(base) do
+                    if index == position then with[#with + 1] = { points = 0, stop = Ro.VendorStop(vendor, item, wantedUsed - owned, #with + 1) } end
+                    with[#with + 1] = step
+                end
+                if position > #base then with[#with + 1] = { points = 0, stop = Ro.VendorStop(vendor, item, wantedUsed - owned, #with + 1) } end
+                local planned, plannedUsed = TeleportPass(with, env, tele, owned)
+                local have, buy = StepsSeconds(steps, env), StepsSeconds(planned, env)
+                notes[#notes + 1] = string.format("%d rune(s) more would allow %d cast(s): %ds without buying, %ds with the trip to %s", wantedUsed - owned, wantedUsed, math.floor(have),
+                    math.floor(buy), tostring(vendor.town))
+                if buy < have and plannedUsed > owned then
+                    steps, used = planned, plannedUsed
+                    for _, step in ipairs(steps) do
+                        if step.stop.vendor then
+                            step.stop.buy.qty = plannedUsed - owned   -- (the casts of the route less the runes already carried)
+                            step.stop.buy.total = plannedUsed - (step.stop.buy.before or 0)   -- (the bags hold this many once it is done: what the casts after it use)
+                            step.stop.npc = "Buy " .. step.stop.buy.qty .. " " .. step.stop.buy.name
+                        end
+                    end
+                end
+            end
+        end
+    end
+    -- the stops of the zone a teleport lands in are put in the order that is nearest from where it lands (the trips were ordered from where the player stood)
+    local function ZoneKey(stop) return (stop.continent or "") .. ":" .. (stop.zone or "") end
+    local function Plain(stop) return not (stop.hearth or stop.mailbox or stop.vendor) end
+    local function Cost(from, list)
+        local at, total = from, 0
+        for _, step in ipairs(list) do
+            local yards = env.travel(at, step.stop)
+            if not yards then return nil end
+            total, at = total + yards, step.stop
+        end
+        return total
+    end
+    for index, step in ipairs(steps) do
+        local after = steps[index + 1]
+        if step.stop.teleport and after and Plain(after.stop) then
+            local key, last = ZoneKey(after.stop), index + 1
+            while steps[last + 1] and Plain(steps[last + 1].stop) and ZoneKey(steps[last + 1].stop) == key do last = last + 1 end
+            if last > index + 1 then
+                local run = {}
+                for i = index + 1, last do run[#run + 1] = steps[i] end
+                local from, left, ordered = Spot(step.stop), {}, {}
+                for _, item in ipairs(run) do left[#left + 1] = item end
+                while #left > 0 do
+                    local best, bestAt, bestYards
+                    for i, item in ipairs(left) do
+                        local yards = env.travel(from, item.stop)
+                        if yards and (not bestYards or yards < bestYards) then best, bestAt, bestYards = i, item, yards end
+                    end
+                    if not best then ordered = nil; break end
+                    table.remove(left, best)
+                    ordered[#ordered + 1] = bestAt
+                    from = bestAt.stop
+                end
+                local was, now = Cost(Spot(step.stop), run), ordered and Cost(Spot(step.stop), ordered)
+                if ordered and was and now and now < was then
+                    for offset, item in ipairs(ordered) do steps[index + offset] = item end
+                    notes[#notes + 1] = string.format("step %d: the stops after it are put nearest first (%d yards instead of %d)", index, math.floor(now), math.floor(was))
+                end
+            end
+        end
+    end
+    plan.steps = steps
+    for index, step in ipairs(steps) do
+        if step.stop.teleport then notes[#notes + 1] = string.format("step %d: %s (saves about %ds)", index, tostring(step.stop.sourceName), math.floor(step.stop.saves or 0)) end
+        if step.stop.vendor then notes[#notes + 1] = string.format("step %d: %s at %s", index, tostring(step.stop.npc), tostring(step.stop.town)) end
+    end
+    -- the continent changes again: a teleport ends on its own continent
+    local previous = env.startContinent
+    for _, step in ipairs(steps) do
+        local continent = step.stop.continent
+        step.crossing = previous and continent and previous ~= continent and continent or nil
+        previous = continent or previous
+    end
+    return plan
+end
+
 -- Whether a flight beats walking, and which flight. Times in seconds from yards: on the ground, in the air, and what taking a flight costs
 -- (finding the flight master, waiting, taking off). These are the addon's own estimates, NOT game data. `player` and `stop` are positions on the
 -- continent { c, x, y } (Ro.WorldOf); `nodes` are the known flight nodes ({ id, name, world = { c, x, y } }). Returns nil when walking is as good,

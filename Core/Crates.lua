@@ -36,12 +36,14 @@ function C.Evaluate(crate, price)
     local favor = table_ and table_[crate.rank] or nil
     local mats = best and best.total or nil
     local total = (own and mats) and (own + mats) or nil
-    -- the hand-in pays silver too (50 copper a point of Favor, GD-0014): the crate costs that much less. `perCoin` is what a point of Favor costs after it.
-    local refund = favor and favor * (F.CRATE_REFUND_PER_COIN or 0) or 0
+    -- the hand-in pays silver too (50 copper a point of Favor, GD-0014): the crate costs that much less. `perCoin` is what a point of Favor costs after it,
+    -- or the full price when the Crates window's "Include silver reward" is unticked (F.db.crateSilver): `refund` is what is taken off, `silver` what is paid.
+    local silver = favor and favor * (F.CRATE_REFUND_PER_COIN or 0) or 0
+    local refund = (F.db and F.db.crateSilver == false) and 0 or silver
     local row = {
         crate = crate, name = crate.name, rank = crate.rank, level = crate.level, kind = crate.kind, favor = favor,
         price = own, options = options, best = best, guess = best ~= nil and best.total == nil, mats = mats, total = total,
-        refund = refund, net = total and (total - refund) or nil,
+        silver = silver, refund = refund, net = total and (total - refund) or nil,
         perCoin = (total and favor and favor > 0) and (total - refund) / favor or nil,
     }
     -- what the button searches for: the crate (one), then the chosen bundle (its quantity). A search entry as Shopping.lua takes it.
@@ -105,6 +107,21 @@ function C.Pending(held)
     return total, list
 end
 
+-- What the crates carried that are not filled yet would add once filled and handed in: { total, list = { { id, count, favor (one) } } }, as C.Pending.
+function C.Unfilled(held)
+    local total, list = 0, {}
+    for _, crate in ipairs(F.CRATES or {}) do
+        local count = held and held(crate.id) or 0
+        local table_ = F.CRATE_FAVOR and F.CRATE_FAVOR[crate.quality or 1]
+        local favor = table_ and table_[crate.rank] or nil
+        if F.Integer(count, 1, 1000000) and favor then
+            total = total + count * favor
+            list[#list + 1] = { id = crate.id, count = count, favor = favor }
+        end
+    end
+    return total, list
+end
+
 -- The cost of the next `count` units of a ladder ({ { quantity, price } } cheapest first), from `cursor` ({ level, left } = where the last purchase stopped),
 -- or nil when the ladder has fewer units. Returns the cost and the cursor after.
 local function Take(levels, cursor, count)
@@ -127,13 +144,18 @@ end
 -- the supply ended), stopped = "price" | "ceiling" | "crate" | "material" | "cap" | "max" | "budget" }, or nil and "price" (no price or Favor) or
 -- "listings" (a ladder is missing). `opts` (all optional, the controls on the Crates window): max = the most crates (0 buys none), budget = the
 -- most copper the crates and their materials may cost together (before the silver back), limitWhy = what `limit` is ("ceiling" for the configured
--- per-coin ceiling, else "price": the next crate in line).
+-- per-coin ceiling, else "price": the next crate in line), price(id) = a single price for a material whose listings are not known: it is taken as
+-- listed without end at that price and the result says `estimate`. A crate's own listings are never guessed: how many are sold at what price is the plan.
 C.PLAN_CAP = 5000
 function C.Plan(row, limit, levels, opts)
     opts = opts or {}
     local bundle = row.best
     if not (bundle and row.favor and row.favor > 0 and type(limit) == "number") then return nil, "price" end   -- (math.huge: no other crate to compare with)
-    local crateLevels, matLevels = levels(row.crate.id), levels(bundle.id)
+    local crateLevels, matLevels, estimate = levels(row.crate.id), levels(bundle.id), nil
+    if not matLevels and opts.price then
+        local unit = opts.price(bundle.id)
+        if F.Number(unit) and unit > 0 then matLevels, estimate = { { quantity = 1000000000, price = unit } }, true end
+    end
     if not (crateLevels and matLevels) then return nil, "listings" end
     local crateAt, matAt = { level = 1 }, { level = 1 }
     local n, cost, stopped, nextPerCoin = 0, 0, nil, nil
@@ -150,16 +172,17 @@ function C.Plan(row, limit, levels, opts)
         n, cost, crateAt, matAt = n + 1, cost + own + mats, crateTo, matTo
     end
     return { n = n, coins = n * row.favor, cost = cost, perCoin = n > 0 and (cost - n * (row.refund or 0)) / (n * row.favor) or nil, nextPerCoin = nextPerCoin,
-        stopped = stopped or "cap", limit = limit }
+        stopped = stopped or "cap", limit = limit, estimate = estimate }
 end
 
 -- The saved controls (F.db.crateStop, crateMax, crateCeiling, crateBudget): { stop = true when a row stops where another crate gets cheaper,
--- max = the most crates or nil, ceiling = the most copper a coin may cost or nil, budget = the most copper to spend or nil }.
+-- max = the most crates or nil, ceiling = the most copper a coin may cost or nil, budget = the most copper to spend or nil }. A saved 0 is nil in all
+-- three: 0 in a limit box means no limit (a Max crates of 0 read as "buy none" made every Buy 0).
 function C.Options()
     local db = F.db or {}
     return {
         stop = db.crateStop == true,
-        max = F.Integer(db.crateMax, 0, C.PLAN_CAP) and db.crateMax or nil,
+        max = F.Integer(db.crateMax, 1, C.PLAN_CAP) and db.crateMax or nil,
         ceiling = F.Integer(db.crateCeiling, 1, 2000000000) and db.crateCeiling or nil,
         budget = F.Integer(db.crateBudget, 1, 2000000000) and db.crateBudget or nil,
     }
@@ -167,7 +190,7 @@ end
 
 -- Works out `plan` / `planWhy` / `limit` of every row of `rows` (all the crates, not one tab): the limit of a row is the cost of a coin of the best OTHER
 -- crate, so the cheapest row is compared with the second cheapest and every other row with the cheapest (its first fill is already dearer: n = 0).
--- `opts` as C.Options: stop = false drops that comparison, a ceiling is a second limit (the lower of the two holds), max and budget go to Plan.
+-- `opts` as C.Options: stop = false drops that comparison, a ceiling is a second limit (the lower of the two holds), max, budget and price go to Plan.
 function C.Annotate(rows, levels, opts)
     opts = opts or {}
     local first, second
@@ -188,7 +211,7 @@ function C.Annotate(rows, levels, opts)
             end
             if opts.ceiling and opts.ceiling < limit then limit, why = opts.ceiling, "ceiling" end
             row.limit = limit
-            row.plan, row.planWhy = C.Plan(row, limit, levels, { max = opts.max, budget = opts.budget, limitWhy = why })
+            row.plan, row.planWhy = C.Plan(row, limit, levels, { max = opts.max, budget = opts.budget, price = opts.price, limitWhy = why })
             -- the Auctionator list (the A button) asks for that many crates and as many bundles; with no plan, the Max crates if one is set, else one
             local count = (row.plan and row.plan.n > 0) and row.plan.n or ((opts.max and opts.max >= 1) and opts.max or 1)
             if row.search and row.search.terms then

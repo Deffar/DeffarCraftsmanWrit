@@ -1102,7 +1102,10 @@ function U.RefreshReputation(host)
     host.repInfo = { points = points, quests = quests, bagPoints = bagPoints, bagQuests = bagQuests, read = read }
     local waiting = points > 0 and ("   " .. S.Paint(S.GOLDCODE, "+" .. points .. " waiting")) or ""
     host.repPending:Hide()
-    host.favorText:SetText(U.FavorText())
+    local favorLabel, favorValue = U.FavorText()
+    host.favorLabel:SetText(favorLabel)
+    host.favorText:SetText(favorValue)
+    U.PlaceFavor(host)
     if not read then
         text:SetText(S.Grey("Reputation: not readable on this client") .. waiting)
         host.repTrack:Hide()
@@ -1133,13 +1136,47 @@ function U.RefreshReputation(host)
 end
 
 -- The coin counter's text: the Merchant's Favor held (the currency the writs' and the crates' hand-ins feed), with its icon when the client gives one.
+local function FavorValue(count, favor)
+    local S = F.Style
+    local icon = favor and favor.icon and (" |T" .. tostring(favor.icon) .. ":15:15:0:0|t") or ""
+    local cap = favor and favor.max and (S.Grey(" / ") .. S.Count(favor.max)) or ""
+    return S.Count(count) .. cap .. icon   -- (the icon ends the line, at the window's edge)
+end
+
+-- The counter's two columns: its label and its number.
 function U.FavorText()
     local S = F.Style
     local favor = F.Reputation.Favor()
-    if not favor then return S.Grey("Merchant's Favor: ?") end
-    local icon = favor.icon and ("|T" .. tostring(favor.icon) .. ":15:15:0:0|t") or ""
-    local count = S.Count(favor.count) .. (favor.max and (S.Grey(" / ") .. S.Count(favor.max)) or "")
-    return S.Grey(favor.name .. ": ") .. count .. (favor.icon and " " or "") .. icon   -- (the icon ends the line, at the window's edge)
+    if not favor then return S.Grey("Merchant's Favor:"), S.Grey("?") end
+    return S.Grey(favor.name .. ":"), FavorValue(favor.count, favor)
+end
+
+-- The Pending Favor figure: what the sealed crates give, then in grey brackets what the crates not filled yet would add.
+function U.PendingText()
+    local S = F.Style
+    local open = F.Crates.Unfilled(F.Held)
+    local favor = F.Reputation.Favor()
+    local icon = favor and favor.icon and (" |T" .. tostring(favor.icon) .. ":15:15:0:0|t") or ""
+    return S.Count(F.Crates.Pending(F.Held)) .. (open > 0 and (" " .. S.Grey("(" .. open .. ")")) or "") .. icon
+end
+
+-- The label's colon stands a number column left of the number's right edge. The column has room for FAVOR_ROOM (or a wider number shown), so the
+-- label stays where it is as the count changes and the Crates window's Pending Favor line under it, in the same two columns, never runs into it.
+-- The Pending figure is measured on every tab and window, shown or not, so the label does not move from one to the next.
+local FAVOR_ROOM = 9999
+function U.PlaceFavor(host)
+    local column = 0
+    local function Fit(text)
+        local width = text:GetStringWidth()
+        if F.Number(width) then column = math.max(column, math.ceil(width)) end
+    end
+    Fit(host.favorText)
+    for _, value in ipairs({ FavorValue(FAVOR_ROOM, F.Reputation.Favor()), U.PendingText() }) do
+        host.favorMeasure:SetText(" " .. value)
+        Fit(host.favorMeasure)
+    end
+    host.favorLabel:ClearAllPoints()
+    host.favorLabel:SetPoint("RIGHT", host.favorText, "RIGHT", -column, 0)
 end
 
 -- Anchors `target` only when it is not already there: ClearAllPoints + SetPoint on a frame under the pointer makes the game drop and
@@ -1524,11 +1561,18 @@ local function BuildReputation(host)
     -- the Favor counter is one and a half times the size of the line beside it (2x was too big), centred on the bar and the faction's line (two rows)
     host.favorText = Text(host, nil, TEXT, "RIGHT")
     host.favorText:SetPoint("RIGHT", host, "TOPRIGHT", -(SIDE + 6), -(REP_BAR_Y + FAVOR_H / 2))
-    local face, size, flags = host.favorText:GetFont()
-    if F.String(face) and F.Number(size) then host.favorText:SetFont(face, size * 1.5, flags) end
-    -- the counter shows the currency's own game tooltip, as an item's icon shows the item's (the rows, the details panel): the hit area is the counter's text
+    host.favorLabel = Text(host, nil, TEXT, "RIGHT")   -- (placed a number column left of the number: U.PlaceFavor)
+    host.favorLabel:SetPoint("RIGHT", host.favorText, "RIGHT", -100, 0)
+    host.favorMeasure = Text(host, nil, TEXT)          -- never shown: the width of the widest number the column makes room for
+    host.favorMeasure:Hide()
+    for _, text in ipairs({ host.favorText, host.favorLabel, host.favorMeasure }) do
+        local face, size, flags = text:GetFont()
+        if F.String(face) and F.Number(size) then text:SetFont(face, size * 1.5, flags) end
+    end
+    -- the counter shows the currency's own game tooltip, as an item's icon shows the item's (the rows, the details panel): the hit area is label and number
     local favorHit = CreateFrame("Frame", nil, host)
-    favorHit:SetAllPoints(host.favorText)
+    favorHit:SetPoint("TOPLEFT", host.favorLabel, "TOPLEFT")
+    favorHit:SetPoint("BOTTOMRIGHT", host.favorText, "BOTTOMRIGHT")
     favorHit:EnableMouse(true)
     favorHit:SetScript("OnEnter", function(self)
         if type(GameTooltip) ~= "table" then return end
@@ -1736,7 +1780,7 @@ U.W = { EscapeClose = EscapeClose, Box = Box, Text = Text, SetText = SetText, Ma
     AddClear = AddClear, GOLD = GOLD, TEXT = TEXT, GREY = GREY, DIVIDER = DIVIDER, ROW = ROW, ROWALT = ROWALT, ROWHOVER = ROWHOVER, TAB_BAR = TAB_BAR,
     SIDE = SIDE, ROW_H = ROW_H, ROW_GAP = ROW_GAP, PAGE = PAGE, ICON = ICON, TAB_Y = TAB_Y, TAB_H = TAB_H, TAB_W = TAB_W, TAB_SHIFT = TAB_SHIFT,
     HANDLE_H = HANDLE_H, UNKNOWN_ICON = "Interface\\Icons\\INV_Misc_QuestionMark", ModeTabs = ModeTabs, MODE_W = MODE_W, GEAR_X = GEAR_X, GUIDE_X = GUIDE_X, MODE_X = MODE_X, ForwardClicks = ForwardClicks,
-    HEAD_Y = HEAD_Y, ROWS_Y = ROWS_Y, FOOT_Y = FOOT_Y, CHECK_Y = CHECK_Y, ROW_PITCH = ROW_PITCH, REP_BAR_Y = REP_BAR_Y, FAVOR_H = FAVOR_H, BuildReputation = BuildReputation,
+    HEAD_Y = HEAD_Y, ROWS_Y = ROWS_Y, FOOT_Y = FOOT_Y, CHECK_Y = CHECK_Y, ROW_PITCH = ROW_PITCH, REP_BAR_Y = REP_BAR_Y, FAVOR_H = FAVOR_H, BuildReputation = BuildReputation, PlaceFavor = U.PlaceFavor, PendingText = U.PendingText,
     MakeCheck = MakeCheck, MakeInput = MakeInput, CAPTION_W = CAPTION_W, SLOT_W = SLOT_W }
 
 -- The width the window has now: the Crates window takes the same, so the two look alike when one replaces the other.

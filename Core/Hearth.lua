@@ -64,7 +64,10 @@ local function Left(start, duration)
     if start == 0 or duration == 0 then return 0 end
     local now = type(_G.GetTime) == "function" and _G.GetTime() or nil
     if not F.Number(now) then return nil end
-    return math.max(0, start + duration - now)
+    local left = start + duration - now
+    if left > duration + 60 then left = left - 4294967.296 end   -- (GetTime counts milliseconds in 32 bits: after 49.7 days of PC uptime it starts again and the time left comes out too long)
+    if left > duration + 60 then return nil end
+    return math.max(0, left)
 end
 
 -- The seconds left on the Hearthstone's cooldown, or nil when it cannot be read.
@@ -114,6 +117,19 @@ local function SpellName()
 end
 
 -- Saved labels are informational; executable spell names come from the known spell identity.
+-- The picture of a way home or of a teleport: the spell's (kind "spell") or the item's icon, a file id the client gives, or nil.
+function H.Icon(kind, id)
+    if not F.Integer(id, 1, 2147483647) then return nil end
+    local calls = kind == "spell" and { { _G.C_Spell, "GetSpellTexture" }, { _G, "GetSpellTexture" } } or { { _G.C_Item, "GetItemIconByID" }, { _G, "GetItemIcon" } }
+    for _, call in ipairs(calls) do
+        if F.Has(call[1], call[2]) then
+            local ok, icon = pcall(call[1][call[2]], id)
+            if ok and F.Readable(icon) and (F.Integer(icon, 1, 2147483647) or F.String(icon)) then return icon end
+        end
+    end
+    return nil
+end
+
 function H.NameOf(kind)
     if kind == "spell" then return SpellName() end
     if kind == "item" then return "Hearthstone" end

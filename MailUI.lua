@@ -588,7 +588,7 @@ local function Build()
         since = 0
         if state.waitShown or U.Waiting() then U.UpdateButton() end
     end)
-    frame:SetScript("OnHide", function() frame.moved, frame.anchoredTo = nil, nil; if F.Mail.open then state.dismissed = true end; U.ResetList() end)   -- (hidden by Escape or the X with the mailbox open: it stays closed for this visit)
+    frame:SetScript("OnHide", function() frame.moved, frame.besideOpen, frame.anchoredTo = nil, nil, nil; if F.Mail.open then state.dismissed = true end; U.ResetList() end)   -- (hidden by Escape or the X with the mailbox open: it stays closed for this visit)
     -- the wheel turns the list's pages, up for the previous one
     frame:SetScript("OnMouseWheel", function(_, delta)
         state.page = state.page + (delta > 0 and -1 or 1)
@@ -610,6 +610,8 @@ function U.Place()
     if not frame or frame.moved or type(_G.MailFrame) ~= "table" then return end
     local open = _G.OpenMailFrame
     local anchor = (type(open) == "table" and open.IsShown and open:IsShown()) and open or _G.MailFrame
+    -- once an opened mail has pushed the list aside it stays there for the visit: going back beside the mail window and out again with every mail made it jump
+    if anchor == open then frame.besideOpen = true elseif frame.besideOpen then return end
     if frame.anchoredTo == anchor then return end
     frame.anchoredTo = anchor
     frame:ClearAllPoints()

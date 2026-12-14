@@ -205,6 +205,7 @@ function B.Record(id, quantity, copper)
     entry.n, entry.c, entry.p, entry.t = n + quantity, c + copper, copper / quantity, Now()
     B.AddLot(id, quantity, copper / quantity)
     if F.CrateLuck then F.CrateLuck.OnBought(id, quantity, copper) end   -- (a crate or a crate material: the Crates books count the purchase too)
+    if F.BuyFill then F.BuyFill.OnPaid(id, quantity, copper) end   -- (the real price comes off the Crates window's Budget)
     B.last = { id = id, quantity = quantity, copper = copper, time = GetTime() }
 end
 

@@ -98,8 +98,13 @@ end
 local function UpdateNow()
     if not (frame and target) then return end
     if held then return end   -- on a flight: the route waits (P.Hold)
-    if target.text then   -- a step with no place to walk to (the Hearthstone): the arrow is not drawn, the text is said
+    frame.icon:Hide()
+    if target.text then   -- a step with no place to walk to (the Hearthstone, a teleport): the arrow is not drawn, its icon is, and the text is said
         frame.arrow:Hide()
+        if target.icon then
+            frame.icon:SetTexture(target.icon)
+            frame.icon:Show()
+        end
         frame.distance:SetText(target.text)
         frame.distance:SetTextColor(W.GOLD[1], W.GOLD[2], W.GOLD[3])
         return
@@ -171,7 +176,7 @@ function P.MakeAccept(host, name, width)
         if type(GameTooltip) == "table" then
             if not F.TipOwner(self, "ANCHOR_RIGHT") then return end
             GameTooltip:ClearLines()
-            S.Title(GameTooltip, self.writ and self.writ.hearth and "Go home" or "Accept writ")
+            S.Title(GameTooltip, self.writ and self.writ.hearth and (self.writ.hearth.teleport and "Teleport" or "Go home") or "Accept writ")
             if self.writ and self.writ.hearth then
                 GameTooltip:AddLine(self.writ.hearth.name, 1, 1, 1)
                 if F.Number(self.writ.hearth.left) and self.writ.hearth.left > 0 then
@@ -305,7 +310,7 @@ function P.FillAccept(use, writ, short, count)
         use:SetAttribute("type", home.kind == "spell" and "spell" or "item")
         use:SetAttribute("item", home.kind == "item" and ("item:" .. home.id) or nil)
         use:SetAttribute("spell", home.kind == "spell" and home.name or nil)
-        use.label:SetText(short and "Go home" or ("Use " .. home.name))
+        use.label:SetText(short and (home.teleport and "Teleport" or "Go home") or ("Use " .. home.name))
         use.idle = false
         use.accent = S.GREENRGB
         use.edge = S.GREENRGB
@@ -441,6 +446,11 @@ local function Build()
     frame.arrow:SetPoint("TOP", frame, "TOP", 0, -22)
     frame.arrow:SetTexture("Interface\\Minimap\\MinimapArrow")
     frame.arrow:SetDesaturated(true)   -- grey, so the colour tint shows true
+    frame.icon = frame:CreateTexture(nil, "ARTWORK")   -- where the arrow is, for a step that is cast: the spell's or the Hearthstone's picture
+    frame.icon:SetSize(ARROW_SIZE, ARROW_SIZE)
+    frame.icon:SetPoint("CENTER", frame.arrow, "CENTER", 0, 0)
+    frame.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    frame.icon:Hide()
     frame.name = W.Text(frame, "GameFontNormalLarge", W.TEXT, "CENTER")
     frame.name:SetPoint("BOTTOM", frame.arrow, "TOP", 0, 4)
     frame.distance = W.Text(frame, "GameFontHighlightLarge", W.TEXT, "CENTER")
@@ -577,6 +587,7 @@ function P.Hold(on, text)
     if on then
         P.SetFly(nil)   -- (the Fly button goes: the flight it took is under way)
         frame.arrow:Hide()
+        frame.icon:Hide()
         frame.heldText = text or "On a flight: route paused"
         frame.distance:SetText(frame.heldText)
         frame.distance:SetTextColor(W.GREY[1], W.GREY[2], W.GREY[3])

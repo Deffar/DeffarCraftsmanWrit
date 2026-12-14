@@ -149,13 +149,14 @@ local TIPS = {
     held = { "Held", { "Crates", "in your bags and bank" }, { "Per coin", "the crate is paid for" } },
     search = { "Search", { "Matches", "a crate or what fills it" }, { "Esc", "clears" } },
     coins = { "Coins", { "Merchant's Favor", "a hand-in gives" } },
-    per = { "Per coin", { "Crate and bundle", "less the silver returned, per Favor" }, { "?", "no price: not counted" } },
-    buy = { "Buy", { "Crates", "to buy within the limits above" }, { "?", "open the crate's and its material's listings" } },
+    per = { "Per coin", { "Crate and bundle", "per Favor" }, { "Silver", "taken off when included" }, { "?", "no price: not counted" } },
+    buy = { "Buy", { "Crates", "to buy within the limits above" }, { "?", "listings not read yet" } },
 }
 
 -- Why a row's plan ends (Core\Crates.lua `Plan`, `stopped`).
 local STOPS = { price = "a cheaper crate is next", ceiling = "your per coin limit", max = "your max", budget = "your budget",
     crate = "no more crates listed", material = "no more materials listed", cap = "5000 crates" }
+U.STOPS = STOPS   -- (Core\BuyFill.lua says the same reason in the chat)
 
 local function ShowRowTip(row)
     local d = row.data
@@ -164,7 +165,7 @@ local function ShowRowTip(row)
     GameTooltip:ClearLines()
     S.Title(GameTooltip, d.name)
     S.Line(GameTooltip, "Crate", d.held and ("held x" .. d.held .. ((d.bank or 0) > 0 and (", " .. d.bank .. " in the bank or mail") or "")) or Money(d.price))
-    if d.refund and d.refund > 0 then S.Line(GameTooltip, "Silver returned", Money(d.refund)) end
+    if d.silver and d.silver > 0 then S.Line(GameTooltip, "Silver returned", Money(d.silver)) end
     for index, option in ipairs(d.options) do
         local best = d.best == option
         local text = S.ItemQty(option.id, option.name, option.qty)
@@ -175,8 +176,9 @@ local function ShowRowTip(row)
         S.Line(GameTooltip, "Buy", d.plan.n .. " (" .. Money(d.plan.cost) .. ")")
         S.Line(GameTooltip, "Stops at", STOPS[d.plan.stopped] or "?")
         if d.plan.nextPerCoin then S.Line(GameTooltip, "Then per coin", Money(d.plan.nextPerCoin)) end
+        if d.plan.estimate then S.Line(GameTooltip, "Material", "at scan price") end
     elseif d.planWhy == "listings" and d.limit and d.perCoin and d.perCoin <= d.limit then
-        S.Line(GameTooltip, "Buy", S.Grey("open its listings at the auction house"))
+        S.Line(GameTooltip, "Buy", S.Grey("listings not read yet"))
     end
     S.Hint(GameTooltip, "Shift-click: Price details")
     S.Hint(GameTooltip, "Ctrl-click: Pin the hand-in")
@@ -292,7 +294,7 @@ local function PaintDetail(d)
         .. (spot and (spot.npc .. ", " .. spot.zone .. string.format(" (%.1f, %.1f)", spot.x, spot.y)) or "Dokimi (Horde) or Marcy Baker (Alliance)")
         .. S.Grey("   Level ") .. d.level)
     detail.favor:SetText(S.Grey("Merchant's Favor: ") .. (d.favor and ("+" .. d.favor) or "?")
-        .. (d.refund and d.refund > 0 and (S.Grey("   Silver returned: ") .. Money(d.refund)) or "")
+        .. (d.silver and d.silver > 0 and (S.Grey("   Silver returned: ") .. Money(d.silver)) or "")
         .. (d.perCoin and (S.Grey("   Per coin: ") .. Money(d.perCoin) .. S.Grey("   Total: ") .. Money(d.total)) or S.Grey("   (a price is missing)")))
     local height = 62 + (1 + #d.options) * DETAIL_LINE
     detail:SetHeight(height)
@@ -440,18 +442,10 @@ function U.RefreshPending()
     frame.pendingLabel:SetShown(state.bags == true)
     hit:SetShown(state.bags == true)
     if not state.bags then return end
-    local total, list = F.Crates.Pending(F.Held)
+    local _, list = F.Crates.Pending(F.Held)
     frame.pendingList = list
-    local favor = F.Reputation.Favor()
-    -- the colons line up: the label ends where "Merchant's Favor:" ends on the counter above (that counter starts at its own left edge)
-    frame.pendingMeasure:SetText((favor and favor.name or "Merchant's Favor") .. ":")
-    local across = frame.pendingMeasure:GetStringWidth()
-    if F.Number(across) then
-        frame.pendingLabel:ClearAllPoints()
-        frame.pendingLabel:SetPoint("RIGHT", frame.favorText, "LEFT", across, frame.pendingDown)
-    end
-    local icon = favor and favor.icon and (" |T" .. tostring(favor.icon) .. ":15:15:0:0|t") or ""
-    line:SetText(S.Count(total) .. icon)
+    frame.unfilledList = select(2, F.Crates.Unfilled(F.Held))
+    line:SetText(W.PendingText())   -- (W.PlaceFavor, with the counter's refresh, makes room for it)
 end
 
 function U.Refresh()
@@ -461,7 +455,9 @@ function U.Refresh()
         every = F.Crates.Held(F.Prices.Price, F.Held, F.Owned)   -- (the crates held, bags and bank: no buying plan, the crate is already paid for)
     else
         every = F.Crates.Rows(F.Prices.Price, nil)
-        F.Crates.Annotate(every, F.Depth.Levels, F.Crates.Options())   -- (how many to buy is worked out against every crate, not only the tab's)
+        local options = F.Crates.Options()
+        options.price = F.Prices.Price   -- (a material whose listings are not open yet is priced from the scan)
+        F.Crates.Annotate(every, F.Depth.Levels, options)   -- (how many to buy is worked out against every crate, not only the tab's)
     end
     all = {}
     for _, row in ipairs(every) do if state.bags or state.rank == nil or row.rank == state.rank then all[#all + 1] = row end end
@@ -550,6 +546,7 @@ function U.Refresh()
     F.UI.RefreshReputation(frame)
     if not state.bags then frame.maxBox.Reload(); frame.ceilingBox.Reload(); frame.ceilingCopperBox.Reload(); frame.budgetBox.Reload() end   -- (Reload shows a hint again)
     frame.stopCheck.mark:SetShown(F.db.crateStop == true)
+    frame.silverCheck.mark:SetShown(F.db.crateSilver ~= false)
     frame.divider:ClearAllPoints()
     frame.divider:SetPoint("TOPLEFT", frame, "TOPLEFT", SIDE, -foot)
     frame.divider:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -SIDE, -foot)
@@ -563,6 +560,7 @@ function U.Refresh()
     frame.next:SetShown(pages > 1)
     frame:SetHeight(foot + 36)
     if F.CrateFill.button then F.Pointer.Sync(F.CrateFill.button) end
+    F.Reader.Start()   -- (the listings of the rows now on the page)
 end
 
 local pending
@@ -700,10 +698,11 @@ local SILVER_ICON = "Interface\\MoneyFrame\\UI-SilverIcon"
 local COPPER_ICON = "Interface\\MoneyFrame\\UI-CopperIcon"
 
 local CONTROL_TIPS = {
-    max = { "Max crates", { "Buy", "at most this many of a crate" }, { "Empty", "no limit" } },
+    max = { "Max crates", { "Buy", "at most this many of a crate" }, { "Empty or 0", "no limit" } },
     stop = { "Stop at next in line", { "On", "stop when a coin costs more than the next crate's" }, { "Off", "ignore the other crates" } },
     ceiling = { "Max per coin", { "Stop", "when a coin costs more than this" }, { "Silver, copper", "both empty: no limit" } },
     budget = { "Budget", { "Stop", "when crates and materials cost more" }, { "Empty", "no limit" } },
+    silver = { "Include silver reward", { "On", "per coin less the silver returned" }, { "Off", "per coin at the full price" } },
 }
 
 function BuildControls()
@@ -722,7 +721,10 @@ function BuildControls()
         frame.controls[#frame.controls + 1] = label
     end
     local function Place(box, x, y) box:SetPoint("LEFT", frame, "TOPLEFT", x, -(y + 9)) end
-    local function Changed() U.Refresh() end
+    local function Changed()
+        U.Refresh()
+        F.BuyFill.Refresh()   -- (an open listing follows the new limits)
+    end
     Caption("Buy", FILTER_Y)
     Caption("Limits", LIMIT_Y)
 
@@ -742,6 +744,13 @@ function BuildControls()
         Changed()
     end)
     Place(frame.stopCheck, col1, LIMIT_Y)
+    -- (not in frame.controls: the Held tab's Per coin follows it too, so it stays there)
+    frame.silverCheck = W.MakeCheck(frame, "Include silver reward", CONTROL_TIPS.silver, 160, function()
+        F.db.crateSilver = F.db.crateSilver == false
+        Changed()
+        F.BuyFill.Refresh()
+    end)
+    Place(frame.silverCheck, col2, FILTER_Y)
 
     -- Per coin: silver AND copper (a coin costs well under a gold), as Profession Profit's Min profit boxes; saved in copper as db.crateCeiling,
     -- both boxes empty (or 0) = no limit
@@ -772,10 +781,10 @@ function BuildControls()
         end, CONTROL_TIPS.budget, GOLD_ICON)
 
     frame.maxBox = Box("Max crates", col1, FILTER_Y, true, 4,
-        function() return F.db.crateMax and tostring(F.db.crateMax) or "" end,
+        function() return F.db.crateMax and F.db.crateMax > 0 and tostring(F.db.crateMax) or "" end,
         function(text)
             local number = tonumber(text)
-            F.db.crateMax = (number and number >= 0 and number <= F.Crates.PLAN_CAP) and math.floor(number) or nil
+            F.db.crateMax = (number and number >= 1 and number <= F.Crates.PLAN_CAP) and math.floor(number) or nil
             Changed()
         end, CONTROL_TIPS.max)
     for _, control in ipairs({ frame.stopCheck, frame.maxBox, frame.ceilingBox, frame.ceilingCopperBox, frame.budgetBox }) do frame.controls[#frame.controls + 1] = control end
@@ -938,22 +947,18 @@ local function Build()
 
     BuildControls()
     W.BuildReputation(frame)   -- (the Favor counter the Pending Favor line hangs from)
-    -- the Held tab's Pending Favor line: under the Merchant's Favor counter, in its columns. The label starts where that counter's label starts, the number and
-    -- the coin end where its coin ends (two texts: the counter's width changes with its number); the hover lists the sealed crates and what each gives
+    -- the Held tab's Pending Favor line: under the Merchant's Favor counter, in its two columns (colon under colon, coin under coin; U.PlaceFavor keeps
+    -- the colon clear of either number); the hover lists the sealed crates and what each gives
     local function Big(text)   -- (the size of the Favor counter: one and a half times a normal line)
         local face, size, flags = text:GetFont()
         if F.String(face) and F.Number(size) then text:SetFont(face, size * 1.5, flags) end
     end
     local down = -(LIMIT_Y + 9 - (W.REP_BAR_Y + W.FAVOR_H / 2))
-    frame.pendingLabel = W.Text(frame, nil, GREY, "RIGHT")   -- (its colon is put where the counter's colon is: U.RefreshPending)
-    frame.pendingLabel:SetPoint("RIGHT", frame.favorText, "LEFT", 100, down)
+    frame.pendingLabel = W.Text(frame, nil, GREY, "RIGHT")
+    frame.pendingLabel:SetPoint("RIGHT", frame.favorLabel, "RIGHT", 0, down)
     frame.pendingLabel:SetText("Pending Favor:")
     Big(frame.pendingLabel)
     frame.pendingLabel:Hide()
-    frame.pendingMeasure = W.Text(frame, nil, GREY)   -- never shown: the width of the counter's label
-    Big(frame.pendingMeasure)
-    frame.pendingMeasure:Hide()
-    frame.pendingDown = down
     frame.pendingText = W.Text(frame, nil, TEXT, "RIGHT")
     frame.pendingText:SetPoint("RIGHT", frame.favorText, "RIGHT", 0, down)
     Big(frame.pendingText)
@@ -971,6 +976,12 @@ local function Build()
             S.Line(GameTooltip, S.ItemQty(entry.id, F.ItemName(entry.id), entry.count), S.Count(entry.count * entry.favor))
         end
         if #(frame.pendingList or {}) == 0 then GameTooltip:AddLine(S.Grey("No sealed crate held"), 1, 1, 1) end
+        if #(frame.unfilledList or {}) > 0 then
+            GameTooltip:AddLine(S.Grey("(not filled yet)"), 1, 1, 1)
+            for _, entry in ipairs(frame.unfilledList) do
+                S.Line(GameTooltip, S.ItemQty(entry.id, F.ItemName(entry.id), entry.count), S.Grey("(" .. (entry.count * entry.favor) .. ")"))
+            end
+        end
         GameTooltip:Show()
     end)
     frame.pendingHit:SetScript("OnLeave", HideTip)

@@ -80,6 +80,7 @@ function M.Scan(event)
     M.items, M.complete, M.problem, M.warnedIncomplete = flat, true, nil, nil
     local before = char.mail
     char.mail = counts
+    if M.open and F.BuyFill then F.BuyFill.OnMailbox() end   -- (the open mailbox shows what was bought: its own counts are no longer needed)
     local changed = type(before) ~= "table"
     if not changed then
         for id, count in pairs(counts) do if before[id] ~= count then changed = true end end
